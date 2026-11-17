@@ -63,6 +63,48 @@ func TestMonitorLifecycle_StartStopIsIdempotent(t *testing.T) {
 	assert.False(t, app.monitorRunning())
 }
 
+func TestMonitorLifecycle_RestoreSwitchStartsFromConfig(t *testing.T) {
+	// HOME is redirected: the restore path re-saves the config through the
+	// checkbox callback, and the test must not touch the real user config.
+	t.Setenv("HOME", t.TempDir())
+	app, _ := newMonitorLifecycleFixture(t)
+
+	// Disabled in the config: the restore is a no-op.
+	app.cfg.MonitorEnabled = false
+	app.restoreMonitorSwitchState()
+	assert.False(t, app.monitorRunning(),
+		"the monitor must stay stopped when it was disabled in the config")
+	assert.False(t, app.monitorSwitch.Checked)
+
+	// Enabled in the config: SetChecked fires the OnChanged callback and
+	// starts the worker exactly like a manual toggle would.
+	app.cfg.MonitorEnabled = true
+	app.restoreMonitorSwitchState()
+	require.True(t, app.monitorSwitch.Checked,
+		"the checkbox must reflect the persisted enabled state")
+	require.True(t, app.monitorRunning(),
+		"the monitor must auto-start when it was enabled in the config")
+
+	app.stopProxyMonitor()
+}
+
+func TestMonitorLifecycle_PersistSwitchWritesConfig(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	app, _ := newMonitorLifecycleFixture(t)
+
+	app.persistMonitorEnabled(true)
+	loaded, loadErr := config.Load()
+	require.NoError(t, loadErr)
+	assert.True(t, loaded.MonitorEnabled,
+		"the enabled toggle must be persisted to the config file")
+
+	app.persistMonitorEnabled(false)
+	loaded, loadErr = config.Load()
+	require.NoError(t, loadErr)
+	assert.False(t, loaded.MonitorEnabled,
+		"the disabled toggle must be persisted to the config file")
+}
+
 func TestMonitorLifecycle_UpdatePoolSnapshotAndFreshness(t *testing.T) {
 	app, _ := newMonitorLifecycleFixture(t)
 	ctrl := gomock.NewController(t)
@@ -110,6 +152,7 @@ func TestMonitorLifecycle_UpdatePoolSnapshotAndFreshness(t *testing.T) {
 type recordingNotifier struct {
 	mu       sync.Mutex
 	healthy  []services.ProxyItem
+	noActive int
 	down     []services.ProxyItem
 	switched []services.ProxyItem
 	failed   []string
@@ -119,6 +162,12 @@ func (n *recordingNotifier) Healthy(item services.ProxyItem) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.healthy = append(n.healthy, item)
+}
+
+func (n *recordingNotifier) NoActiveProxy() {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.noActive++
 }
 
 func (n *recordingNotifier) ProxyDown(item services.ProxyItem) {

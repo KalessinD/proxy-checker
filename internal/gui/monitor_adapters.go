@@ -85,6 +85,12 @@ func (n *guiMonitorNotifier) Healthy(item services.ProxyItem) {
 		"%s %s", i18n.T("gui.log_monitor_heartbeat"), addr))
 }
 
+// NoActiveProxy reports a tick skipped because no proxy is applied at the
+// OS level: the monitor is running but has nothing to watch.
+func (n *guiMonitorNotifier) NoActiveProxy() {
+	n.gui.appendLog(common.LogLevelWarn, i18n.T("gui.log_monitor_no_active"))
+}
+
 // ProxyDown reports the unavailability of the monitored proxy.
 func (n *guiMonitorNotifier) ProxyDown(item services.ProxyItem) {
 	n.gui.appendLog(common.LogLevelError, fmt.Sprintf(

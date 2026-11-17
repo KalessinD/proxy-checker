@@ -225,6 +225,7 @@ func (g *AppGUI) initUIComponents() {
 		} else {
 			g.stopProxyMonitor()
 		}
+		g.persistMonitorEnabled(checked)
 	})
 
 	g.switchProxy = widget.NewCheck("", func(checked bool) {
@@ -419,6 +420,7 @@ func (g *AppGUI) Run() {
 
 	g.loadCacheForSources(g.cfg.Sources, g.cfg.Type)
 	g.restoreSystemProxyHighlight()
+	g.restoreMonitorSwitchState()
 	g.refreshCacheExpiry()
 	g.startCacheTTLTimer()
 

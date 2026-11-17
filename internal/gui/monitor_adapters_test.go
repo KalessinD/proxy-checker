@@ -146,6 +146,18 @@ func TestGuiMonitorNotifier_HeartbeatLogs(t *testing.T) {
 		"an empty country must not produce an empty parenthesized suffix")
 }
 
+func TestGuiMonitorNotifier_NoActiveProxyLogs(t *testing.T) {
+	app, _ := newMonitorAdapterFixture(t)
+	notifier := newMonitorNotifierAdapter(app)
+
+	notifier.NoActiveProxy()
+
+	require.NotEmpty(t, app.logRichText.Segments)
+	last := app.logRichText.Segments[len(app.logRichText.Segments)-1].(*widget.TextSegment)
+	assert.Contains(t, last.Text, i18n.T("gui.log_monitor_no_active"),
+		"the idle tick must be reported in the log")
+}
+
 func TestGuiMonitorNotifier_ProxyDownMarksUnavailableRow(t *testing.T) {
 	app, _ := newMonitorAdapterFixture(t)
 	app.proxyItems = []*ProxyItemWrapper{

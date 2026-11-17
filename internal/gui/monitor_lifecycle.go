@@ -2,6 +2,7 @@ package gui
 
 import (
 	"context"
+	"fmt"
 	"proxy-checker/internal/common"
 	"proxy-checker/internal/common/i18n"
 	"proxy-checker/internal/config"
@@ -40,6 +41,28 @@ func (g *AppGUI) startProxyMonitorWith(checker services.ProxyChecker, notifier s
 	monitor.Start(ctx)
 	g.appendLog(common.LogLevelInfo, i18n.T("gui.log_monitor_started")+"\n")
 	g.updateMonitorPool()
+}
+
+// restoreMonitorSwitchState re-applies the persisted monitor switch on
+// startup. SetChecked fires the OnChanged callback, which starts the worker
+// and logs the startup line, so the auto-start looks exactly like a manual one.
+func (g *AppGUI) restoreMonitorSwitchState() {
+	if g.cfg.MonitorEnabled {
+		g.monitorSwitch.SetChecked(true)
+	}
+}
+
+// persistMonitorEnabled stores the monitor switch state in the config file so
+// the worker auto-starts on the next launch. Save failures are logged: an
+// unpersisted toggle only costs the auto-start after a restart.
+func (g *AppGUI) persistMonitorEnabled(enabled bool) {
+	if g.cfg.MonitorEnabled == enabled {
+		return // the restored value is already persisted: skip a redundant rewrite
+	}
+	g.cfg.MonitorEnabled = enabled
+	if err := g.cfg.SaveToFile(); err != nil {
+		g.appendLog(common.LogLevelError, fmt.Sprintf("%s: %v\n", i18n.T("gui.settings.save_error"), err))
+	}
 }
 
 // stopProxyMonitor cancels the monitor loop and waits for it to exit.

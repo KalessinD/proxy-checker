@@ -30,10 +30,12 @@ type Config struct {
 
 	// Monitor settings (TODO item 1). MonitorMode is one of "any",
 	// "same_country", "none"; MonitorIntervalMin is the tick period in
-	// minutes.
+	// minutes. MonitorEnabled persists the monitor switch: the worker
+	// auto-starts on launch when it was enabled in the previous session.
 	MonitorMode           string `toml:"monitor_mode"`
 	MonitorRequireCountry bool   `toml:"monitor_require_country"`
 	MonitorIntervalMin    int    `toml:"monitor_interval_min"`
+	MonitorEnabled        bool   `toml:"monitor_enabled"`
 }
 
 // DefaultDialTimeout caps the TCP-dial phase of a proxy check when the

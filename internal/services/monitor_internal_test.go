@@ -43,6 +43,7 @@ func (s *fakeStore) ApplyProxy(_ context.Context, item ProxyItem) error {
 type fakeNotifier struct {
 	mu       sync.Mutex
 	healthy  []ProxyItem
+	noActive int
 	down     []ProxyItem
 	switched []ProxyItem
 	failed   []string
@@ -52,6 +53,12 @@ func (n *fakeNotifier) Healthy(item ProxyItem) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.healthy = append(n.healthy, item)
+}
+
+func (n *fakeNotifier) NoActiveProxy() {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.noActive++
 }
 
 func (n *fakeNotifier) ProxyDown(item ProxyItem) {
@@ -276,13 +283,17 @@ func TestMonitorTickRequireCountrySkipsCountrylessCandidates(t *testing.T) {
 	assert.Equal(t, "10.0.0.2", store.active.Host)
 }
 
-func TestMonitorTickNoActiveProxyIsANoOp(t *testing.T) {
+func TestMonitorTickNoActiveProxyNotifiesIdle(t *testing.T) {
 	checker := &failingChecker{failAddr: "10.0.0.99:1080"}
-	monitor, _, notifier := newMonitorFixture(t, checker)
+	monitor, store, notifier := newMonitorFixture(t, checker)
+	store.found = false
 
 	monitor.tick(t.Context())
 
+	assert.Equal(t, 1, notifier.noActive,
+		"the idle tick must be reported so a running worker stays observable")
 	assert.Empty(t, notifier.down)
+	assert.Empty(t, notifier.switched)
 }
 
 func TestMonitorTickApplyErrorNotifiesSwitchFailed(t *testing.T) {

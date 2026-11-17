@@ -43,6 +43,9 @@ type MonitorNotifier interface {
 	// Healthy reports a successful periodic health-check: the monitor's
 	// heartbeat proving the worker is alive and watching the proxy.
 	Healthy(item ProxyItem)
+	// NoActiveProxy reports a tick skipped because no proxy is applied at
+	// the OS level: the worker is running but has nothing to watch.
+	NoActiveProxy()
 	ProxyDown(item ProxyItem)
 	SwitchedTo(item ProxyItem)
 	SwitchFailed(reason string)
@@ -212,7 +215,10 @@ func (m *ProxyMonitor) tick(ctx context.Context) {
 
 	active, found := m.store.GetActiveProxy(ctx)
 	if !found {
-		return // nothing applied — nothing to monitor
+		// Nothing applied: the worker is alive but has nothing to watch.
+		// Still reported, so an idle worker is distinguishable from a dead one.
+		m.notifier.NoActiveProxy()
+		return
 	}
 
 	failedAddr := fmt.Sprintf("%s:%s", active.Host, active.Port)
