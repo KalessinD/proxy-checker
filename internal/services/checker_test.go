@@ -3,8 +3,11 @@ package services_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"proxy-checker/internal/common/i18n"
 	"proxy-checker/internal/config"
 	"proxy-checker/internal/services"
 	"sync"
@@ -15,6 +18,16 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// TestMain initializes i18n for the package: error messages assert on
+// localized TCP/HTTP labels.
+func TestMain(m *testing.M) {
+	if err := i18n.Init("en"); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	os.Exit(m.Run())
+}
 
 type mockVerifier struct {
 	mu           sync.Mutex

@@ -11,11 +11,12 @@ import (
 	"proxy-checker/internal/config"
 	"proxy-checker/internal/fetcher"
 	"proxy-checker/internal/services"
+	"proxy-checker/internal/usecase"
 	"strings"
 	"syscall"
 )
 
-func Run(cfg *config.Config, opts *Options, logger common.LoggerInterface, runner services.PipelineRunner) {
+func Run(cfg *config.Config, opts *Options, logger common.LoggerInterface, runner usecase.PipelineRunner) {
 	switch {
 	case opts.ProxiesStat:
 		handleProxiesList(cfg, opts, logger, runner)
@@ -44,7 +45,7 @@ func handleSingleCheck(cfg *config.Config, opts *Options, _ common.LoggerInterfa
 	fmt.Printf("%s: TCP: %s, HTTP: %s, %s: %d\n", i18n.T("cli.ok"), res.ProxyLatency, res.ReqLatency, i18n.T("cli.status_label"), res.StatusCode)
 }
 
-func handleProxiesList(cfg *config.Config, opts *Options, logger common.LoggerInterface, runner services.PipelineRunner) {
+func handleProxiesList(cfg *config.Config, opts *Options, logger common.LoggerInterface, runner usecase.PipelineRunner) {
 	fmt.Printf(
 		"%s %s: %s, %s: %s, %s: %d, %s: %d\n",
 		i18n.T("cli.mode_start"),
@@ -70,7 +71,7 @@ func handleProxiesList(cfg *config.Config, opts *Options, logger common.LoggerIn
 
 // handleListFetch handles fetching the list only, without validation
 func handleListFetch(ctx context.Context, cfg *config.Config, logger common.LoggerInterface) {
-	perSourceStats := make([]services.SourceFetchStat, 0, len(cfg.Sources))
+	perSourceStats := make([]usecase.SourceFetchStat, 0, len(cfg.Sources))
 	var allProxies []*fetcher.ProxyItem
 	for _, src := range cfg.Sources {
 		fetcherInstance := fetcher.NewFetcher(src, logger)
@@ -90,18 +91,18 @@ func handleListFetch(ctx context.Context, cfg *config.Config, logger common.Logg
 			item.Source = src
 		}
 
-		perSourceStats = append(perSourceStats, services.SourceFetchStat{Source: src, Count: len(items)})
+		perSourceStats = append(perSourceStats, usecase.SourceFetchStat{Source: src, Count: len(items)})
 		allProxies = append(allProxies, items...)
 	}
 
-	printFetchStats(services.FetchStats{PerSource: perSourceStats, Total: len(allProxies)})
+	printFetchStats(usecase.FetchStats{PerSource: perSourceStats, Total: len(allProxies)})
 	PrintTable(allProxies)
 }
 
 // printFetchStats writes the per-source breakdown of fetched proxies followed by the grand total.
 // A source that returned no proxies is reported on stderr: a silent zero is
 // usually a stub page (e.g. ISP/RKN block page) and must not pass unnoticed.
-func printFetchStats(fetchStats services.FetchStats) {
+func printFetchStats(fetchStats usecase.FetchStats) {
 	for _, sourceStat := range fetchStats.PerSource {
 		if sourceStat.Count == 0 {
 			fmt.Fprintf(os.Stderr, "%s [%s]\n", i18n.T("cli.source_empty"), sourceStat.Source)
@@ -113,7 +114,7 @@ func printFetchStats(fetchStats services.FetchStats) {
 }
 
 // handleListCheck handles fetching and validation of the list
-func handleListCheck(ctx context.Context, cfg *config.Config, logger common.LoggerInterface, runner services.PipelineRunner) {
+func handleListCheck(ctx context.Context, cfg *config.Config, logger common.LoggerInterface, runner usecase.PipelineRunner) {
 	fmt.Printf("%s (Workers: %d)...\n", i18n.T("cli.starting_workers"), cfg.Workers)
 
 	var resolver common.GeoIPResolver
@@ -132,24 +133,24 @@ func handleListCheck(ctx context.Context, cfg *config.Config, logger common.Logg
 
 	verifierInstance := services.NewDefaultVerifier()
 
-	fetchers := make([]services.SourceFetcher, 0, len(cfg.Sources))
+	fetchers := make([]usecase.SourceFetcher, 0, len(cfg.Sources))
 	for _, src := range cfg.Sources {
-		fetchers = append(fetchers, services.SourceFetcher{
+		fetchers = append(fetchers, usecase.SourceFetcher{
 			Source:  src,
 			Fetcher: fetcher.NewFetcher(src, logger),
 		})
 	}
 
-	pipelineParams := services.PipelineParams{
+	pipelineParams := usecase.PipelineParams{
 		Fetchers:  fetchers,
 		Verifier:  verifierInstance,
-		Config:    services.NewPipelineConfig(cfg),
+		Config:    usecase.NewPipelineConfig(cfg),
 		Resolver:  resolver,
 		ListCache: cache.NewListStorage(logger),
 	}
 
-	validProxies, err := runner.Run(ctx, pipelineParams, services.PipelineCallbacks{
-		OnFetched: func(fetchStats services.FetchStats) {
+	validProxies, err := runner.Run(ctx, pipelineParams, usecase.PipelineCallbacks{
+		OnFetched: func(fetchStats usecase.FetchStats) {
 			printFetchStats(fetchStats)
 		},
 		OnProgress: func(current, total int) {

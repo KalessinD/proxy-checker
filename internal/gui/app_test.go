@@ -9,6 +9,7 @@ import (
 	"proxy-checker/internal/gui"
 	"proxy-checker/internal/services"
 	"proxy-checker/internal/sysproxy"
+	"proxy-checker/internal/usecase"
 	"testing"
 
 	"fyne.io/fyne/v2"
@@ -33,7 +34,7 @@ func newTestDeps(
 		Cfg:             testCfg,
 		Logger:          testLogger,
 		Version:         "dev",
-		PipelineRunner:  services.NewDefaultPipelineRunner(),
+		PipelineRunner:  usecase.NewDefaultPipelineRunner(services.NewProxyChecker()),
 		SysProxyManager: sysproxy.NewSystemProxyManager(),
 		Cache:           cache.NewFileStorage(testLogger),
 	}

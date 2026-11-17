@@ -19,6 +19,8 @@ import (
 	"time"
 )
 
+//go:generate mockgen -destination=../mocks/mock_checker.go -package=mocks proxy-checker/internal/services ProxyChecker
+
 const (
 	httpSchema  = "http://"
 	httpsSchema = "https://"

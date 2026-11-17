@@ -7,6 +7,7 @@ import (
 	"proxy-checker/internal/config"
 	"proxy-checker/internal/mocks"
 	"proxy-checker/internal/services"
+	"proxy-checker/internal/usecase"
 	"testing"
 
 	"fyne.io/fyne/v2/test"
@@ -44,7 +45,7 @@ func newTestAppGUIWithMockStorage(
 		Cfg:             cfg,
 		Logger:          logger,
 		Version:         "dev",
-		PipelineRunner:  services.NewDefaultPipelineRunner(),
+		PipelineRunner:  usecase.NewDefaultPipelineRunner(services.NewProxyChecker()),
 		SysProxyManager: mockSystemProxy,
 		Cache:           mockStorage,
 	}

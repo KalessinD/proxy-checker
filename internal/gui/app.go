@@ -10,6 +10,7 @@ import (
 	"proxy-checker/internal/config"
 	"proxy-checker/internal/services"
 	"proxy-checker/internal/sysproxy"
+	"proxy-checker/internal/usecase"
 	"sort"
 	"strings"
 	"sync"
@@ -56,10 +57,10 @@ type (
 		Cfg             *config.Config
 		Logger          common.LoggerInterface
 		Version         string
-		PipelineRunner  services.PipelineRunner
+		PipelineRunner  usecase.PipelineRunner
 		SysProxyManager sysproxy.SystemProxyManager
 		Cache           cache.StorageInterface
-		ListCache       services.ListCache
+		ListCache       usecase.ListCache
 	}
 
 	AppGUI struct {
@@ -73,8 +74,8 @@ type (
 		progress   binding.Float
 		proxyItems []*ProxyItemWrapper
 
-		pipelineRunner      services.PipelineRunner
-		listCache           services.ListCache
+		pipelineRunner      usecase.PipelineRunner
+		listCache           usecase.ListCache
 		filteredProxyItems  []*ProxyItemWrapper
 		countryFilterSelect *widget.Select
 		sourceFilterSelect  *widget.Select

@@ -7,6 +7,7 @@ import (
 	"proxy-checker/internal/common/i18n"
 	"proxy-checker/internal/fetcher"
 	"proxy-checker/internal/services"
+	"proxy-checker/internal/usecase"
 	"sort"
 	"strings"
 
@@ -197,25 +198,25 @@ func (g *AppGUI) runBatchCheck() {
 	sourcesStr := strings.Join(common.SourcesToStrings(g.cfg.Sources), ", ")
 	g.appendLog(common.LogLevelInfo, fmt.Sprintf("%s: %s...\n", i18n.T("gui.log_fetching"), sourcesStr))
 
-	fetchers := make([]services.SourceFetcher, 0, len(g.cfg.Sources))
+	fetchers := make([]usecase.SourceFetcher, 0, len(g.cfg.Sources))
 	for _, src := range g.cfg.Sources {
-		fetchers = append(fetchers, services.SourceFetcher{
+		fetchers = append(fetchers, usecase.SourceFetcher{
 			Source:  src,
 			Fetcher: fetcher.NewFetcher(src, g.logger),
 		})
 	}
 	verifierInstance := services.NewDefaultVerifier()
 
-	pipelineParams := services.PipelineParams{
+	pipelineParams := usecase.PipelineParams{
 		Fetchers:  fetchers,
 		Verifier:  verifierInstance,
-		Config:    services.NewPipelineConfig(g.cfg),
+		Config:    usecase.NewPipelineConfig(g.cfg),
 		Resolver:  g.geoIPResolver,
 		ListCache: g.listCache,
 	}
 
-	validProxies, err := g.pipelineRunner.Run(ctx, pipelineParams, services.PipelineCallbacks{
-		OnFetched: func(fetchStats services.FetchStats) {
+	validProxies, err := g.pipelineRunner.Run(ctx, pipelineParams, usecase.PipelineCallbacks{
+		OnFetched: func(fetchStats usecase.FetchStats) {
 			g.logFetchStats(fetchStats)
 		},
 		OnProgress: func(current, total int) {
@@ -250,7 +251,7 @@ func (g *AppGUI) runBatchCheck() {
 }
 
 // logFetchStats writes the per-source breakdown of fetched proxies followed by the grand total.
-func (g *AppGUI) logFetchStats(fetchStats services.FetchStats) {
+func (g *AppGUI) logFetchStats(fetchStats usecase.FetchStats) {
 	for _, sourceStat := range fetchStats.PerSource {
 		if sourceStat.Count == 0 {
 			g.appendLog(common.LogLevelWarn, fmt.Sprintf("%s [%s]\n", i18n.T("gui.log_source_empty"), sourceStat.Source))

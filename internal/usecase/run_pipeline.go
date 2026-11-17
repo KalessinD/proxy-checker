@@ -1,4 +1,8 @@
-package services
+// Package usecase holds the application use-cases: the orchestration of
+// domain services and adapters into a complete workflow. The pipeline use-case
+// fetches raw proxies from the configured sources and validates them through
+// the network checker, without knowing where either comes from.
+package usecase
 
 import (
 	"context"
@@ -7,9 +11,10 @@ import (
 	"proxy-checker/internal/common"
 	"proxy-checker/internal/config"
 	"proxy-checker/internal/fetcher"
+	"proxy-checker/internal/services"
 )
 
-//go:generate mockgen -destination=../../internal/mocks/mock_services.go -package=mocks proxy-checker/internal/services PipelineRunner,ProxyVerifier,ListCache,ProxyChecker
+//go:generate mockgen -destination=../mocks/mock_usecase.go -package=mocks proxy-checker/internal/usecase PipelineRunner,ListCache
 
 type (
 	// SourceFetchStat reports how many raw proxy items a single source provided.
@@ -26,6 +31,8 @@ type (
 		Total int
 	}
 
+	// PipelineCallbacks are invoked at the fetch and validation boundaries
+	// so callers can report progress without knowing the pipeline internals.
 	PipelineCallbacks struct {
 		OnFetched  func(stats FetchStats)
 		OnProgress func(current, total int)
@@ -35,7 +42,7 @@ type (
 	// relevant to the pipeline. It decouples the pipeline from the full config.
 	PipelineConfig struct {
 		// CheckParams carries the network-validation settings (promoted fields).
-		CheckParams
+		services.CheckParams
 
 		RTT   int
 		Pages int
@@ -45,7 +52,10 @@ type (
 	// PipelineParams groups all required dependencies and configuration for running the pipeline.
 	PipelineParams struct {
 		Fetchers []SourceFetcher
-		Verifier ProxyVerifier
+		Verifier services.ProxyVerifier
+		// Checker is the network validation service. The default runner injects
+		// it from its constructor when unset; tests can supply their own mock.
+		Checker  services.ProxyChecker
 		Config   *PipelineConfig
 		Resolver common.GeoIPResolver
 		// ListCache is an optional cache of raw source lists; nil disables list caching.
@@ -62,12 +72,14 @@ type (
 	}
 
 	// defaultPipelineRunner is the concrete implementation of PipelineRunner.
-	defaultPipelineRunner struct{}
+	defaultPipelineRunner struct {
+		checker services.ProxyChecker
+	}
 
 	// PipelineRunner defines an interface for executing the proxy fetching and checking pipeline.
 	// This allows decoupling GUI/CLI from the concrete implementation for testability.
 	PipelineRunner interface {
-		Run(ctx context.Context, params PipelineParams, cb PipelineCallbacks) ([]*ProxyItemFull, error)
+		Run(ctx context.Context, params PipelineParams, cb PipelineCallbacks) ([]*services.ProxyItemFull, error)
 	}
 
 	// SourceFetcher binds a ProxySource implementation with its corresponding Source identifier.
@@ -90,35 +102,43 @@ var ErrListCacheMiss = errors.New("list cache miss")
 // NewPipelineConfig projects the application configuration onto the narrow pipeline DTO.
 func NewPipelineConfig(cfg *config.Config) *PipelineConfig {
 	return &PipelineConfig{
-		CheckParams: *NewCheckParams(cfg),
+		CheckParams: *services.NewCheckParams(cfg),
 		RTT:         cfg.RTT,
 		Pages:       cfg.Pages,
 		Lang:        cfg.Lang,
 	}
 }
 
-// NewDefaultPipelineRunner creates a standard PipelineRunner.
-func NewDefaultPipelineRunner() PipelineRunner {
-	return &defaultPipelineRunner{}
+// NewDefaultPipelineRunner creates a standard PipelineRunner bound to the
+// given network checker (assembled in the composition root).
+func NewDefaultPipelineRunner(checker services.ProxyChecker) PipelineRunner {
+	return &defaultPipelineRunner{checker: checker}
 }
 
-// Run executes the pipeline using the package-level RunPipeline function.
+// Run injects the bound checker into the params when the caller did not
+// supply one, then executes the pipeline.
 func (r *defaultPipelineRunner) Run(
 	ctx context.Context,
 	params PipelineParams,
 	cb PipelineCallbacks,
-) ([]*ProxyItemFull, error) {
+) ([]*services.ProxyItemFull, error) {
+	if params.Checker == nil {
+		params.Checker = r.checker
+	}
 	return RunPipeline(ctx, params, cb)
 }
 
 // RunPipeline fetches proxies from all configured sources and validates them concurrently.
 // A fetcher failure terminates the pipeline; per-proxy check failures only filter the item out.
-func RunPipeline(ctx context.Context, params PipelineParams, cb PipelineCallbacks) ([]*ProxyItemFull, error) {
+func RunPipeline(ctx context.Context, params PipelineParams, cb PipelineCallbacks) ([]*services.ProxyItemFull, error) {
 	if len(params.Fetchers) == 0 {
 		return nil, errors.New("pipeline initialization error: fetchers list is empty")
 	}
 	if params.Verifier == nil {
 		return nil, errors.New("pipeline initialization error: verifier is nil")
+	}
+	if params.Checker == nil {
+		return nil, errors.New("pipeline initialization error: checker is nil")
 	}
 	if params.Config == nil {
 		return nil, errors.New("pipeline initialization error: config is nil")
@@ -133,30 +153,16 @@ func RunPipeline(ctx context.Context, params PipelineParams, cb PipelineCallback
 		Lang:     params.Config.Lang,
 	}
 
-	fetchStats := FetchStats{
-		PerSource: make([]SourceFetchStat, 0, len(params.Fetchers)),
+	fetchStats, allProxies, fetchErr := fetchAllSources(ctx, params, settings)
+	if fetchErr != nil {
+		return nil, fetchErr
 	}
-	var allProxies []*fetcher.ProxyItem
-	for _, f := range params.Fetchers {
-		items, err := loadCachedOrFetch(ctx, f, settings, params.ListCache)
-		if err != nil {
-			return nil, fmt.Errorf("pipeline fetch error: %w", err)
-		}
-		for _, item := range items {
-			item.Source = f.Source
-		}
-		fetchStats.PerSource = append(fetchStats.PerSource, SourceFetchStat{Source: f.Source, Count: len(items)})
-		allProxies = append(allProxies, items...)
-	}
-	fetchStats.Total = len(allProxies)
 
 	if cb.OnFetched != nil {
 		cb.OnFetched(fetchStats)
 	}
 
-	checker := NewProxyChecker()
-
-	validProxies := checker.CheckBatch(
+	validProxies := params.Checker.CheckBatch(
 		ctx,
 		allProxies,
 		&params.Config.CheckParams,
@@ -165,6 +171,33 @@ func RunPipeline(ctx context.Context, params PipelineParams, cb PipelineCallback
 	)
 
 	return validProxies, nil
+}
+
+// fetchAllSources runs the fetch phase over every configured source: each
+// source goes through the list cache with a regular fetch as the fallback.
+// Returns the per-source statistics together with the concatenated raw items.
+func fetchAllSources(
+	ctx context.Context,
+	params PipelineParams,
+	settings fetcher.Settings,
+) (FetchStats, []*fetcher.ProxyItem, error) {
+	fetchStats := FetchStats{
+		PerSource: make([]SourceFetchStat, 0, len(params.Fetchers)),
+	}
+	var allProxies []*fetcher.ProxyItem
+	for _, sourceFetcher := range params.Fetchers {
+		items, err := loadCachedOrFetch(ctx, sourceFetcher, settings, params.ListCache)
+		if err != nil {
+			return FetchStats{}, nil, fmt.Errorf("pipeline fetch error: %w", err)
+		}
+		for _, item := range items {
+			item.Source = sourceFetcher.Source
+		}
+		fetchStats.PerSource = append(fetchStats.PerSource, SourceFetchStat{Source: sourceFetcher.Source, Count: len(items)})
+		allProxies = append(allProxies, items...)
+	}
+	fetchStats.Total = len(allProxies)
+	return fetchStats, allProxies, nil
 }
 
 // loadCachedOrFetch returns raw proxy items from the list cache when it is fresh,
