@@ -9,6 +9,7 @@ import (
 	"proxy-checker/internal/common/i18n"
 	"proxy-checker/internal/config"
 	"proxy-checker/internal/services"
+	"proxy-checker/internal/usecase"
 	"strings"
 )
 
@@ -51,7 +52,7 @@ func main() {
 		fatal(err)
 	}
 
-	runner := services.NewDefaultPipelineRunner()
+	runner := usecase.NewDefaultPipelineRunner(services.NewProxyChecker())
 	cli.Run(cfg, opts, logger, runner)
 }
 

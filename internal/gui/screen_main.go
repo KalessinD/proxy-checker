@@ -7,6 +7,7 @@ import (
 	"proxy-checker/internal/common/i18n"
 	"proxy-checker/internal/fetcher"
 	"proxy-checker/internal/services"
+	"proxy-checker/internal/usecase"
 	"sort"
 	"strings"
 
@@ -54,7 +55,8 @@ func (g *AppGUI) buildMainActionButtons() {
 }
 
 // buildMainControlsBar assembles the bottom bar with the settings/system-proxy
-// side and the action buttons.
+// side and the action buttons. The cache TTL indicator sits above the settings
+// button: that is where the user expects the "data freshness" hint.
 func (g *AppGUI) buildMainControlsBar() fyne.CanvasObject {
 	rightButtons := container.NewHBox(
 		g.btnCancel,
@@ -62,21 +64,29 @@ func (g *AppGUI) buildMainControlsBar() fyne.CanvasObject {
 		g.btnCheckList,
 	)
 
+	g.cacheTTLLabel = widget.NewLabel("")
+	g.updateCacheTTLLabel()
+
 	var leftSide fyne.CanvasObject
 	if g.sysProxyManager.IsSupported() {
 		proxyLabel := widget.NewLabelWithStyle(i18n.T("gui.label_sys_proxy"), fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 
-		alignedLabel := newVPad(proxyLabel, 3)
+		alignedLabel := newVPad(proxyLabel)
 		borderedSwitch := newBorderedBox(g.switchProxy)
-		alignedSwitch := newVPad(borderedSwitch, 3)
+		alignedSwitch := newVPad(borderedSwitch)
 
-		leftSide = container.NewHBox(
-			g.btnSettings,
-			alignedLabel,
-			alignedSwitch,
+		leftSide = container.NewVBox(
+			g.cacheTTLLabel,
+			container.NewHBox(
+				g.btnSettings,
+				alignedLabel,
+				alignedSwitch,
+				newVPad(widget.NewLabelWithStyle(i18n.T("gui.label_monitoring"), fyne.TextAlignLeading, fyne.TextStyle{Bold: true})),
+				newVPad(newBorderedBox(g.monitorSwitch)),
+			),
 		)
 	} else {
-		leftSide = g.btnSettings
+		leftSide = container.NewVBox(g.cacheTTLLabel, g.btnSettings)
 	}
 
 	buttonsBar := container.NewBorder(nil, nil, leftSide, rightButtons)
@@ -188,25 +198,25 @@ func (g *AppGUI) runBatchCheck() {
 	sourcesStr := strings.Join(common.SourcesToStrings(g.cfg.Sources), ", ")
 	g.appendLog(common.LogLevelInfo, fmt.Sprintf("%s: %s...\n", i18n.T("gui.log_fetching"), sourcesStr))
 
-	fetchers := make([]services.SourceFetcher, 0, len(g.cfg.Sources))
+	fetchers := make([]usecase.SourceFetcher, 0, len(g.cfg.Sources))
 	for _, src := range g.cfg.Sources {
-		fetchers = append(fetchers, services.SourceFetcher{
+		fetchers = append(fetchers, usecase.SourceFetcher{
 			Source:  src,
 			Fetcher: fetcher.NewFetcher(src, g.logger),
 		})
 	}
 	verifierInstance := services.NewDefaultVerifier()
 
-	pipelineParams := services.PipelineParams{
+	pipelineParams := usecase.PipelineParams{
 		Fetchers:  fetchers,
 		Verifier:  verifierInstance,
-		Config:    services.NewPipelineConfig(g.cfg),
+		Config:    usecase.NewPipelineConfig(g.cfg),
 		Resolver:  g.geoIPResolver,
 		ListCache: g.listCache,
 	}
 
-	validProxies, err := g.pipelineRunner.Run(ctx, pipelineParams, services.PipelineCallbacks{
-		OnFetched: func(fetchStats services.FetchStats) {
+	validProxies, err := g.pipelineRunner.Run(ctx, pipelineParams, usecase.PipelineCallbacks{
+		OnFetched: func(fetchStats usecase.FetchStats) {
 			g.logFetchStats(fetchStats)
 		},
 		OnProgress: func(current, total int) {
@@ -227,6 +237,7 @@ func (g *AppGUI) runBatchCheck() {
 	fyne.Do(func() {
 		g.proxyItems = guiItems
 		g.resetAndApplyFilter()
+		g.updateMonitorPool()
 	})
 
 	if ctx.Err() != nil {
@@ -240,7 +251,7 @@ func (g *AppGUI) runBatchCheck() {
 }
 
 // logFetchStats writes the per-source breakdown of fetched proxies followed by the grand total.
-func (g *AppGUI) logFetchStats(fetchStats services.FetchStats) {
+func (g *AppGUI) logFetchStats(fetchStats usecase.FetchStats) {
 	for _, sourceStat := range fetchStats.PerSource {
 		if sourceStat.Count == 0 {
 			g.appendLog(common.LogLevelWarn, fmt.Sprintf("%s [%s]\n", i18n.T("gui.log_source_empty"), sourceStat.Source))
@@ -277,6 +288,9 @@ func (g *AppGUI) persistScanResults(validProxies []*services.ProxyItemFull) {
 		i18n.T("gui.notify_scan_done_title"),
 		fmt.Sprintf("%s: %d", i18n.T("gui.log_done"), len(validProxies)),
 	)
+
+	// Results were just persisted: re-read the expiry from the cache of record.
+	g.refreshCacheExpiry()
 }
 
 // Send system notification only if the window is not in focus
@@ -322,8 +336,16 @@ func (g *AppGUI) createResultTable() *widget.Table {
 				pt := item.Port
 				t := item.Type
 				tc.updateButton(func() {
-					g.applySystemProxy(h, pt, string(t))
+					// The error is already logged inside applySystemProxy.
+					_ = g.applySystemProxy(h, pt, string(t))
 				})
+				// Both branches are always explicit: table cells are recycled
+				// across rows, so a stale Disabled state would leak between rows.
+				if item.IsUnavailable {
+					tc.btn.Disable()
+				} else {
+					tc.btn.Enable()
+				}
 				return
 			}
 
@@ -347,9 +369,12 @@ func (g *AppGUI) createResultTable() *widget.Table {
 
 			tc.updateText(text)
 
-			if id.Row == g.highlightedRow {
+			switch {
+			case item.IsUnavailable:
+				tc.setUnavailable(g.isDarkTheme)
+			case id.Row == g.highlightedRow:
 				tc.setHighlighted(true, g.isDarkTheme)
-			} else {
+			default:
 				tc.setHighlighted(false, g.isDarkTheme)
 			}
 		},
@@ -358,11 +383,11 @@ func (g *AppGUI) createResultTable() *widget.Table {
 	return table
 }
 
-func (g *AppGUI) applySystemProxy(host, port, proxyType string) {
+func (g *AppGUI) applySystemProxy(host, port, proxyType string) error {
 	err := g.sysProxyManager.SetProxy(host, port, proxyType)
 	if err != nil {
 		g.appendLog(common.LogLevelError, fmt.Sprintf("%s %s:%s (%s): %v\n", i18n.T("gui.log_apply_error"), host, port, proxyType, err))
-		return
+		return err
 	}
 
 	g.switchProxy.SetChecked(true)
@@ -370,6 +395,7 @@ func (g *AppGUI) applySystemProxy(host, port, proxyType string) {
 	g.activeProxyPort = port
 	g.appendLog(common.LogLevelInfo, fmt.Sprintf("%s: %s://%s:%s\n", i18n.T("gui.log_apply_success"), strings.ToLower(proxyType), host, port))
 	g.highlightProxyInList(host, port)
+	return nil
 }
 
 // sortProxyItems sorts the slice of UI wrappers based on the selected column index and direction.

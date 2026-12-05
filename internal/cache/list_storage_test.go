@@ -6,7 +6,7 @@ import (
 	"proxy-checker/internal/cache"
 	"proxy-checker/internal/common"
 	"proxy-checker/internal/fetcher"
-	"proxy-checker/internal/services"
+	"proxy-checker/internal/usecase"
 	"testing"
 	"time"
 
@@ -56,7 +56,7 @@ func TestListStorage_LoadMissing(t *testing.T) {
 	storage := newListStorage(t)
 
 	loaded, loadErr := storage.Load(common.SourceProxyMania, common.ProxyHTTP)
-	require.ErrorIs(t, loadErr, services.ErrListCacheMiss)
+	require.ErrorIs(t, loadErr, usecase.ErrListCacheMiss)
 	assert.Nil(t, loaded)
 }
 
@@ -75,7 +75,7 @@ func TestListStorage_LoadExpired(t *testing.T) {
 	require.NoError(t, os.Chtimes(path, stale, stale))
 
 	loaded, loadErr := storage.Load(source, common.ProxyHTTP)
-	require.ErrorIs(t, loadErr, services.ErrListCacheMiss)
+	require.ErrorIs(t, loadErr, usecase.ErrListCacheMiss)
 	assert.Nil(t, loaded)
 }
 
@@ -123,7 +123,7 @@ func TestListStorage_LoadAllWithMissingType(t *testing.T) {
 	require.NoError(t, savedErr)
 
 	loaded, loadErr := storage.Load(source, common.ProxyAll)
-	require.ErrorIs(t, loadErr, services.ErrListCacheMiss)
+	require.ErrorIs(t, loadErr, usecase.ErrListCacheMiss)
 	assert.Nil(t, loaded)
 }
 

@@ -25,6 +25,11 @@ func TestNewFetcher_KnownSources(t *testing.T) {
 		fetcherInstance := fetcher.NewFetcher(common.SourceProxifly, logger)
 		assert.IsType(t, &fetcher.TextListFetcher{}, fetcherInstance)
 	})
+
+	t.Run("Monosans source", func(t *testing.T) {
+		fetcherInstance := fetcher.NewFetcher(common.SourceMonosans, logger)
+		assert.IsType(t, &fetcher.MonosansFetcher{}, fetcherInstance)
+	})
 }
 
 func TestNewFetcher_UnknownSource(t *testing.T) {

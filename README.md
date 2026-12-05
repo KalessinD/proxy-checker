@@ -13,10 +13,12 @@ A fast, concurrent proxy parser and checker with a native cross-platform GUI and
   - **Native GUI:** Built with [Fyne v2](https://fyne.io/). Features an adaptive, scalable data table, real-time logs, and progress tracking.
    - **CLI:** Perfect for automation, scripting, and integration with other tools.
 - **Interactive Filtering:** Filter results in the GUI table by source and country without re-running checks.
-- **Cross-platform:** Linux and macOS. On macOS support is currently in alpha: direct integration with the system proxy through `networksetup` on every network service, release artifacts for arm64 and amd64.- **Multiple Parsing Sources:** 
+- **Cross-platform:** Linux and macOS. On macOS support is currently in alpha: direct integration with the system proxy through `networksetup` on every network service, release artifacts for arm64 and amd64.
+- **Multiple Parsing Sources:** 
   - `proxymania.su`: Parses interactive pages with filtering by response time (RTT) and protocol. Supports pagination. Heads-up: the site is present in the Russian ISP/RKN block registries — from a blocked network the fetcher receives the provider's stub page (with a self-signed TLS certificate) and yields zero proxies.
-  - `thespeedx: Fetches raw lists directly from GitHub repositories.
-  - `proxifly: Fetches raw lists directly from GitHub repositories.
+  - `thespeedx`: Fetches raw lists directly from GitHub repositories.
+  - `proxifly`: Fetches raw lists directly from GitHub repositories.
+  - `monosans`: Fetches the hourly re-checked `proxies.json` from the monosans/proxy-list GitHub repository. No signup and no API key; every entry already carries the country of the exit IP (no GeoIP lookup needed) and the measured response time, which is shown in the fetch-only CLI output. The pipeline still measures the real latency of every proxy during validation. The source publishes no separate HTTPS list — for the HTTPS filter the HTTP entries are fetched and validated in HTTPS mode, so only proxies that accept a TLS connection pass; such rows keep the `http` type label, because the label reflects the raw list rather than the validated protocol.
 - **High Performance:** 
   - Highly concurrent checking using worker pools.
   - Strict `context.Context` timeout management (prevents goroutine leaks on cancellation, even with SOCK5).
@@ -134,7 +136,7 @@ The CLI is designed for quick checks and pipeline scripting.
 | `-type` | Proxy type (`http`, `https`, `socks4`, `socks5`, `all`) | `socks5` |
 | `-proxies-stat` | Enable mode to fetch proxy lists | `false` |
 | `-check` | Must be used with `-proxies-stat`. Performs actual validation | `false` |
-| `-source` | Source for fetching (`proxymania`, `thespeedx`) | `proxymania` |
+| `-source` | Source for fetching (`proxymania`, `thespeedx`, `proxifly`, `monosans`) | `proxymania` |
 | `-rtt` | Max response time in ms for `proxymania` source | `150` |
 | `-pages` | Number of pages to parse from `proxymania` | `4` |
 | `-geoip-db` | Path to GeoIP database file (.mmdb) | - |

@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"proxy-checker/internal/common"
 	"proxy-checker/internal/fetcher"
-	"proxy-checker/internal/services"
+	"proxy-checker/internal/usecase"
 	"strings"
 	"sync"
 	"time"
@@ -36,7 +36,7 @@ func NewListStorage(logger common.LoggerInterface) *ListStorage {
 	}
 }
 
-// Load returns the cached raw items; services.ErrListCacheMiss signals a stale
+// Load returns the cached raw items; usecase.ErrListCacheMiss signals a stale
 // or absent entry. A fresh file is authoritative even when it holds an empty list.
 func (s *ListStorage) Load(source common.Source, proxyType common.ProxyType) ([]*fetcher.ProxyItem, error) {
 	if proxyType == common.ProxyAll {
@@ -73,11 +73,11 @@ func (s *ListStorage) loadSingle(source common.Source, proxyType common.ProxyTyp
 	path := listCacheFilePath(s.DirPath, source, proxyType)
 	info, err := os.Stat(path)
 	if err != nil {
-		return nil, fmt.Errorf("%w: no cached list for %s:%s", services.ErrListCacheMiss, source, proxyType)
+		return nil, fmt.Errorf("%w: no cached list for %s:%s", usecase.ErrListCacheMiss, source, proxyType)
 	}
 
 	if time.Since(info.ModTime()) > ListCacheTTL {
-		return nil, fmt.Errorf("%w: cached list for %s:%s is expired", services.ErrListCacheMiss, source, proxyType)
+		return nil, fmt.Errorf("%w: cached list for %s:%s is expired", usecase.ErrListCacheMiss, source, proxyType)
 	}
 
 	fileData, err := os.ReadFile(path)
@@ -175,4 +175,4 @@ func deduplicateListItems(items []*fetcher.ProxyItem) []*fetcher.ProxyItem {
 }
 
 // ensure the adapter satisfies the pipeline port at compile time.
-var _ services.ListCache = (*ListStorage)(nil)
+var _ usecase.ListCache = (*ListStorage)(nil)

@@ -20,6 +20,7 @@ const (
 	SourceProxyMania Source = "proxymania"
 	SourceTheSpeedX  Source = "thespeedx"
 	SourceProxifly   Source = "proxifly"
+	SourceMonosans   Source = "monosans"
 
 	LogLevelInfo  LogLevel = "info"
 	LogLevelWarn  LogLevel = "warn"
@@ -30,6 +31,7 @@ var allowedSources = map[Source]struct{}{
 	SourceProxyMania: {},
 	SourceTheSpeedX:  {},
 	SourceProxifly:   {},
+	SourceMonosans:   {},
 }
 
 func AllowedProxyTypesStrings() []string {

@@ -27,6 +27,15 @@ type Config struct {
 	CacheTTL    int              `toml:"cache_ttl"`
 	Lang        string           `toml:"lang"`
 	GeoIPDBPath string           `toml:"geoip_db_path"`
+
+	// Monitor settings. MonitorMode is one of "any",
+	// "same_country", "none"; MonitorIntervalMin is the tick period in
+	// minutes. MonitorEnabled persists the monitor switch: the worker
+	// auto-starts on launch when it was enabled in the previous session.
+	MonitorMode           string `toml:"monitor_mode"`
+	MonitorRequireCountry bool   `toml:"monitor_require_country"`
+	MonitorIntervalMin    int    `toml:"monitor_interval_min"`
+	MonitorEnabled        bool   `toml:"monitor_enabled"`
 }
 
 // DefaultDialTimeout caps the TCP-dial phase of a proxy check when the
@@ -50,6 +59,9 @@ func DefaultConfig() *Config {
 		LogPath:     common.DefaultLogPath(),
 		CacheTTL:    3600,
 		Lang:        "en",
+
+		MonitorMode:        "any",
+		MonitorIntervalMin: 1,
 	}
 }
 

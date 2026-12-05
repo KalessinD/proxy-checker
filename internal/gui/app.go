@@ -10,9 +10,11 @@ import (
 	"proxy-checker/internal/config"
 	"proxy-checker/internal/services"
 	"proxy-checker/internal/sysproxy"
+	"proxy-checker/internal/usecase"
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
@@ -26,6 +28,9 @@ const (
 	themeLight  = "light"
 	themeDark   = "dark"
 	themeSystem = "system"
+
+	// cacheTTLRefreshInterval is how often the cache TTL indicator re-renders.
+	cacheTTLRefreshInterval = time.Minute
 )
 
 type (
@@ -39,6 +44,10 @@ type (
 		HTTP    string           `json:"http"`
 		TCPMs   int64            `json:"tcp_ms"`
 		HTTPMs  int64            `json:"http_ms"`
+		// IsUnavailable flags a row whose proxy failed the monitor's health
+		// check: it renders with the unavailable background and its Apply
+		// button is disabled. Fresh wrappers reset the flag on each new scan.
+		IsUnavailable bool `json:"is_unavailable"`
 	}
 
 	// AppDependencies groups all external dependencies required to build the GUI application.
@@ -48,10 +57,10 @@ type (
 		Cfg             *config.Config
 		Logger          common.LoggerInterface
 		Version         string
-		PipelineRunner  services.PipelineRunner
+		PipelineRunner  usecase.PipelineRunner
 		SysProxyManager sysproxy.SystemProxyManager
 		Cache           cache.StorageInterface
-		ListCache       services.ListCache
+		ListCache       usecase.ListCache
 	}
 
 	AppGUI struct {
@@ -65,8 +74,8 @@ type (
 		progress   binding.Float
 		proxyItems []*ProxyItemWrapper
 
-		pipelineRunner      services.PipelineRunner
-		listCache           services.ListCache
+		pipelineRunner      usecase.PipelineRunner
+		listCache           usecase.ListCache
 		filteredProxyItems  []*ProxyItemWrapper
 		countryFilterSelect *widget.Select
 		sourceFilterSelect  *widget.Select
@@ -97,13 +106,27 @@ type (
 		customTargetURL string
 		isCustomTarget  bool
 
+		// TTL indicator state: the moment each source's cached results expire.
+		cacheExpiry      map[common.Source]time.Time
+		cacheExpiryMutex sync.Mutex
+		cacheTTLLabel    *widget.Label
+		ttlStopChan      chan struct{}
+
 		cancelFunc context.CancelFunc
+
+		// Monitor lifecycle: the background health-check worker
+		// is started/stopped by a button; monitorMu guards start/stop and the
+		// monitor pointer itself. Pool snapshots follow the result table.
+		proxyMonitor  *services.ProxyMonitor
+		monitorCancel context.CancelFunc
+		monitorMu     sync.Mutex
 
 		btnCancel      *widget.Button
 		btnCheckSingle *widget.Button
 		btnCheckList   *widget.Button
 		btnSettings    *widget.Button
 		switchProxy    *widget.Check
+		monitorSwitch  *widget.Check
 	}
 
 	forcedVariantTheme struct {
@@ -196,6 +219,15 @@ func (g *AppGUI) initUIComponents() {
 		g.ShowSettingsScreen()
 	})
 
+	g.monitorSwitch = widget.NewCheck("", func(checked bool) {
+		if checked {
+			g.startProxyMonitor()
+		} else {
+			g.stopProxyMonitor()
+		}
+		g.persistMonitorEnabled(checked)
+	})
+
 	g.switchProxy = widget.NewCheck("", func(checked bool) {
 		if !g.sysProxyManager.IsSupported() {
 			g.appendLog(common.LogLevelError, i18n.T("gui.sys_proxy_unsupported")+"\n")
@@ -261,6 +293,18 @@ func (g *AppGUI) loadSystemProxyState() {
 }
 
 func (g *AppGUI) appendLog(level common.LogLevel, text string) {
+	// Empty messages produce neither a UI segment nor a log record.
+	if text == "" {
+		return
+	}
+
+	// The RichText panel concatenates inline segments into one paragraph, so a
+	// message without a trailing newline would glue to the next entry. Every
+	// log entry is therefore a full line regardless of what the caller passed.
+	if !strings.HasSuffix(text, "\n") {
+		text += "\n"
+	}
+
 	segmentStyle := widget.RichTextStyleInline
 	if level == common.LogLevelError {
 		segmentStyle.ColorName = theme.ColorNameError
@@ -336,6 +380,7 @@ func (g *AppGUI) loadCacheForSources(sources []common.Source, proxyType common.P
 		fyne.Do(func() {
 			g.proxyItems = []*ProxyItemWrapper{}
 			g.resetAndApplyFilter()
+			g.updateMonitorPool()
 		})
 		return
 	}
@@ -345,6 +390,7 @@ func (g *AppGUI) loadCacheForSources(sources []common.Source, proxyType common.P
 	fyne.Do(func() {
 		g.proxyItems = items
 		g.resetAndApplyFilter()
+		g.updateMonitorPool()
 	})
 
 	if len(deduped) > 0 {
@@ -386,8 +432,17 @@ func (g *AppGUI) Run() {
 
 	g.loadCacheForSources(g.cfg.Sources, g.cfg.Type)
 	g.restoreSystemProxyHighlight()
+	g.restoreMonitorSwitchState()
+	g.refreshCacheExpiry()
+	g.startCacheTTLTimer()
 
 	g.window.ShowAndRun()
+
+	// The window is closed: stop the background goroutines. A pending
+	// fyne.DoAndWait from an in-flight monitor tick runs inline once the
+	// event loop drains (Fyne 2.8), so Stop() cannot deadlock here.
+	g.stopProxyMonitor()
+	g.stopCacheTTLTimer()
 }
 
 // refreshActiveProxyState queries and caches the address of the proxy currently

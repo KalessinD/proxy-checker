@@ -1,15 +1,14 @@
-package services_test
+package usecase_test
 
 import (
 	"context"
 	"errors"
-	"os"
 	"proxy-checker/internal/common"
-	"proxy-checker/internal/common/i18n"
 	"proxy-checker/internal/config"
 	"proxy-checker/internal/fetcher"
 	"proxy-checker/internal/mocks"
 	"proxy-checker/internal/services"
+	"proxy-checker/internal/usecase"
 	"sync"
 	"testing"
 	"time"
@@ -19,14 +18,9 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
-func TestMain(m *testing.M) {
-	_ = i18n.Init("en")
-	os.Exit(m.Run())
-}
-
 // basePipelineConfig builds the narrow pipeline config used in pipeline tests.
-func basePipelineConfig() *services.PipelineConfig {
-	return services.NewPipelineConfig(&config.Config{
+func basePipelineConfig() *usecase.PipelineConfig {
+	return usecase.NewPipelineConfig(&config.Config{
 		Type:       common.ProxySOCKS5,
 		Sources:    []common.Source{common.SourceProxyMania},
 		Timeout:    5 * time.Second,
@@ -38,7 +32,7 @@ func basePipelineConfig() *services.PipelineConfig {
 }
 
 // expectedFetchSettings computes the exact settings RunPipeline must pass to fetchers.
-func expectedFetchSettings(cfg *services.PipelineConfig) fetcher.Settings {
+func expectedFetchSettings(cfg *usecase.PipelineConfig) fetcher.Settings {
 	return fetcher.Settings{
 		Type:     cfg.Type,
 		MaxRTT:   cfg.RTT,
@@ -49,17 +43,109 @@ func expectedFetchSettings(cfg *services.PipelineConfig) fetcher.Settings {
 	}
 }
 
-// expectVerify registers a verifier expectation for a single proxy address.
-func expectVerify(
+// fullItem builds a validated pipeline result for the given raw item.
+func fullItem(item fetcher.ProxyItem) *services.ProxyItemFull {
+	return &services.ProxyItemFull{
+		ProxyItem: item,
+		CheckResult: services.Result{
+			StatusCode: 200,
+			ReqLatency: 10 * time.Millisecond,
+		},
+	}
+}
+
+// expectBatch passes the check phase through to the mock checker: the
+// orchestration test asserts that RunPipeline delegates the fetched raw items
+// to the checker and returns its results unchanged.
+func expectBatch(
 	ctrl *gomock.Controller,
-	proxyAddr string,
-	result services.Result,
-) *mocks.MockProxyVerifier {
-	verifierMock := mocks.NewMockProxyVerifier(ctrl)
-	verifierMock.EXPECT().
-		Verify(gomock.Any(), proxyAddr, gomock.Any()).
-		Return(result)
-	return verifierMock
+	rawItems []*fetcher.ProxyItem,
+	results []*services.ProxyItemFull,
+) *mocks.MockProxyChecker {
+	checkerMock := mocks.NewMockProxyChecker(ctrl)
+	checkerMock.EXPECT().
+		CheckBatch(gomock.Any(), rawItems, gomock.Any(), gomock.Any(), gomock.Any()).
+		DoAndReturn(func(
+			_ context.Context,
+			received []*fetcher.ProxyItem,
+			_ *services.CheckParams,
+			_ services.ProxyVerifier,
+			progress func(current, total int),
+		) []*services.ProxyItemFull {
+			for current := range received {
+				if progress != nil {
+					progress(current+1, len(received))
+				}
+			}
+			return results
+		})
+	return checkerMock
+}
+
+// expectBatchEmpty registers a CheckBatch expectation that receives the
+// fetched items and returns nothing (all proxies filtered out).
+func expectBatchEmpty(ctrl *gomock.Controller) *mocks.MockProxyChecker {
+	checkerMock := mocks.NewMockProxyChecker(ctrl)
+	checkerMock.EXPECT().
+		CheckBatch(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+		Return(nil)
+	return checkerMock
+}
+
+// expectBatchPassThrough registers a CheckBatch expectation that converts the
+// received raw items (already Source-stamped by the pipeline) into validated
+// results, one per item.
+func expectBatchPassThrough(ctrl *gomock.Controller) *mocks.MockProxyChecker {
+	checkerMock := mocks.NewMockProxyChecker(ctrl)
+	checkerMock.EXPECT().
+		CheckBatch(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+		DoAndReturn(func(
+			_ context.Context,
+			received []*fetcher.ProxyItem,
+			_ *services.CheckParams,
+			_ services.ProxyVerifier,
+			_ func(current, total int),
+		) []*services.ProxyItemFull {
+			results := make([]*services.ProxyItemFull, 0, len(received))
+			for _, raw := range received {
+				results = append(results, fullItem(*raw))
+			}
+			return results
+		})
+	return checkerMock
+}
+
+func TestDefaultPipelineRunner_InjectsChecker(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	cfg := basePipelineConfig()
+
+	rawItems := []*fetcher.ProxyItem{
+		{Host: "8.8.8.8", Port: "8080", Type: common.ProxySOCKS5},
+	}
+	fetcherMock := mocks.NewMockFetcher(ctrl)
+	fetcherMock.EXPECT().
+		Fetch(gomock.Any(), expectedFetchSettings(cfg)).
+		Return(rawItems, nil)
+
+	// The runner must pass its own checker into RunPipeline, even though
+	// the caller leaves PipelineParams.Checker unset.
+	checkerMock := mocks.NewMockProxyChecker(ctrl)
+	checkerMock.EXPECT().
+		CheckBatch(gomock.Any(), rawItems, gomock.Any(), gomock.Any(), gomock.Any()).
+		Return([]*services.ProxyItemFull{fullItem(*rawItems[0])})
+
+	runner := usecase.NewDefaultPipelineRunner(checkerMock)
+	validProxies, err := runner.Run(t.Context(), usecase.PipelineParams{
+		Fetchers: []usecase.SourceFetcher{
+			{Source: common.SourceProxyMania, Fetcher: fetcherMock},
+		},
+		Verifier: mocks.NewMockProxyVerifier(ctrl),
+		Config:   cfg,
+	}, usecase.PipelineCallbacks{})
+
+	require.NoError(t, err)
+	require.Len(t, validProxies, 1)
+	assert.Equal(t, "8.8.8.8", validProxies[0].Host)
 }
 
 func TestRunPipeline_FetcherReturnsError(t *testing.T) {
@@ -71,13 +157,14 @@ func TestRunPipeline_FetcherReturnsError(t *testing.T) {
 		Fetch(gomock.Any(), expectedFetchSettings(cfg)).
 		Return(nil, errors.New("network error"))
 
-	validProxies, pipelineErr := services.RunPipeline(t.Context(), services.PipelineParams{
-		Fetchers: []services.SourceFetcher{
+	validProxies, pipelineErr := usecase.RunPipeline(t.Context(), usecase.PipelineParams{
+		Fetchers: []usecase.SourceFetcher{
 			{Source: common.SourceProxyMania, Fetcher: fetcherMock},
 		},
+		Checker:  mocks.NewMockProxyChecker(ctrl),
 		Verifier: mocks.NewMockProxyVerifier(ctrl),
 		Config:   cfg,
-	}, services.PipelineCallbacks{})
+	}, usecase.PipelineCallbacks{})
 
 	require.Error(t, pipelineErr)
 	assert.Contains(t, pipelineErr.Error(), "pipeline fetch error")
@@ -89,30 +176,43 @@ func TestRunPipeline_NilDependencies(t *testing.T) {
 	cfg := basePipelineConfig()
 	ctx := t.Context()
 
-	_, pipelineErr := services.RunPipeline(ctx, services.PipelineParams{
+	_, pipelineErr := usecase.RunPipeline(ctx, usecase.PipelineParams{
+		Checker:  mocks.NewMockProxyChecker(ctrl),
 		Verifier: mocks.NewMockProxyVerifier(ctrl),
 		Config:   cfg,
-	}, services.PipelineCallbacks{})
+	}, usecase.PipelineCallbacks{})
 	require.Error(t, pipelineErr)
 	assert.Contains(t, pipelineErr.Error(), "fetchers list is empty")
 
-	_, pipelineErr = services.RunPipeline(ctx, services.PipelineParams{
-		Fetchers: []services.SourceFetcher{
+	_, pipelineErr = usecase.RunPipeline(ctx, usecase.PipelineParams{
+		Fetchers: []usecase.SourceFetcher{
 			{Source: common.SourceProxyMania, Fetcher: mocks.NewMockFetcher(ctrl)},
 		},
 		Verifier: nil,
 		Config:   cfg,
-	}, services.PipelineCallbacks{})
+	}, usecase.PipelineCallbacks{})
 	require.Error(t, pipelineErr)
 	assert.Contains(t, pipelineErr.Error(), "verifier is nil")
 
-	_, pipelineErr = services.RunPipeline(ctx, services.PipelineParams{
-		Fetchers: []services.SourceFetcher{
+	_, pipelineErr = usecase.RunPipeline(ctx, usecase.PipelineParams{
+		Fetchers: []usecase.SourceFetcher{
 			{Source: common.SourceProxyMania, Fetcher: mocks.NewMockFetcher(ctrl)},
 		},
+		Checker:  nil,
+		Verifier: mocks.NewMockProxyVerifier(ctrl),
+		Config:   cfg,
+	}, usecase.PipelineCallbacks{})
+	require.Error(t, pipelineErr)
+	assert.Contains(t, pipelineErr.Error(), "checker is nil")
+
+	_, pipelineErr = usecase.RunPipeline(ctx, usecase.PipelineParams{
+		Fetchers: []usecase.SourceFetcher{
+			{Source: common.SourceProxyMania, Fetcher: mocks.NewMockFetcher(ctrl)},
+		},
+		Checker:  mocks.NewMockProxyChecker(ctrl),
 		Verifier: mocks.NewMockProxyVerifier(ctrl),
 		Config:   nil,
-	}, services.PipelineCallbacks{})
+	}, usecase.PipelineCallbacks{})
 	require.Error(t, pipelineErr)
 	assert.Contains(t, pipelineErr.Error(), "config is nil")
 }
@@ -126,15 +226,21 @@ func TestRunPipeline_FetcherReturnsEmptyList(t *testing.T) {
 		Fetch(gomock.Any(), expectedFetchSettings(cfg)).
 		Return([]*fetcher.ProxyItem{}, nil)
 
+	checkerMock := mocks.NewMockProxyChecker(ctrl)
+	checkerMock.EXPECT().
+		CheckBatch(gomock.Any(), gomock.Len(0), gomock.Any(), gomock.Any(), gomock.Any()).
+		Return(nil)
+
 	var fetchedTotal int
-	validProxies, pipelineErr := services.RunPipeline(t.Context(), services.PipelineParams{
-		Fetchers: []services.SourceFetcher{
+	validProxies, pipelineErr := usecase.RunPipeline(t.Context(), usecase.PipelineParams{
+		Fetchers: []usecase.SourceFetcher{
 			{Source: common.SourceProxyMania, Fetcher: fetcherMock},
 		},
+		Checker:  checkerMock,
 		Verifier: mocks.NewMockProxyVerifier(ctrl),
 		Config:   cfg,
-	}, services.PipelineCallbacks{
-		OnFetched: func(fetchStats services.FetchStats) { fetchedTotal = fetchStats.Total },
+	}, usecase.PipelineCallbacks{
+		OnFetched: func(fetchStats usecase.FetchStats) { fetchedTotal = fetchStats.Total },
 	})
 
 	require.NoError(t, pipelineErr)
@@ -146,22 +252,24 @@ func TestRunPipeline_AllProxiesInvalid(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	cfg := basePipelineConfig()
 
+	rawItems := []*fetcher.ProxyItem{
+		{Host: "1.1.1.1", Port: "8080", Type: common.ProxySOCKS5},
+	}
 	fetcherMock := mocks.NewMockFetcher(ctrl)
 	fetcherMock.EXPECT().
 		Fetch(gomock.Any(), expectedFetchSettings(cfg)).
-		Return([]*fetcher.ProxyItem{
-			{Host: "1.1.1.1", Port: "8080", Type: common.ProxySOCKS5},
-		}, nil)
+		Return(rawItems, nil)
 
-	verifierMock := expectVerify(ctrl, "1.1.1.1:8080", services.Result{Error: errors.New("timeout")})
-
-	validProxies, pipelineErr := services.RunPipeline(t.Context(), services.PipelineParams{
-		Fetchers: []services.SourceFetcher{
+	// The checker filters out every invalid proxy and returns nothing.
+	checkerMock := expectBatchEmpty(ctrl)
+	validProxies, pipelineErr := usecase.RunPipeline(t.Context(), usecase.PipelineParams{
+		Fetchers: []usecase.SourceFetcher{
 			{Source: common.SourceProxyMania, Fetcher: fetcherMock},
 		},
-		Verifier: verifierMock,
+		Checker:  checkerMock,
+		Verifier: mocks.NewMockProxyVerifier(ctrl),
 		Config:   cfg,
-	}, services.PipelineCallbacks{})
+	}, usecase.PipelineCallbacks{})
 
 	require.NoError(t, pipelineErr)
 	assert.Empty(t, validProxies, "Invalid proxies must be filtered out")
@@ -171,34 +279,38 @@ func TestRunPipeline_SuccessfulPipeline(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	cfg := basePipelineConfig()
 
+	rawItems := []*fetcher.ProxyItem{
+		{Host: "1.1.1.1", Port: "8080", Type: common.ProxySOCKS5},
+		{Host: "2.2.2.2", Port: "8080", Type: common.ProxySOCKS5},
+	}
 	fetcherMock := mocks.NewMockFetcher(ctrl)
 	fetcherMock.EXPECT().
 		Fetch(gomock.Any(), expectedFetchSettings(cfg)).
-		Return([]*fetcher.ProxyItem{
-			{Host: "1.1.1.1", Port: "8080", Type: common.ProxySOCKS5},
-			{Host: "2.2.2.2", Port: "8080", Type: common.ProxySOCKS5},
-		}, nil)
+		Return(rawItems, nil)
 
+	checkerMock := expectBatch(ctrl, rawItems, []*services.ProxyItemFull{
+		fullItem(*rawItems[1]),
+		fullItem(*rawItems[0]),
+	})
 	verifierMock := mocks.NewMockProxyVerifier(ctrl)
 	verifierMock.EXPECT().
-		Verify(gomock.Any(), "1.1.1.1:8080", gomock.Any()).
-		Return(services.Result{ReqLatency: 50 * time.Millisecond, StatusCode: 200})
-	verifierMock.EXPECT().
-		Verify(gomock.Any(), "2.2.2.2:8080", gomock.Any()).
-		Return(services.Result{ReqLatency: 10 * time.Millisecond, StatusCode: 200})
+		Verify(gomock.Any(), gomock.Any(), gomock.Any()).
+		Return(services.Result{ReqLatency: 10 * time.Millisecond, StatusCode: 200}).
+		AnyTimes()
 
 	var fetchedTotal int
 	var progressCalls []int
 	var progressMutex sync.Mutex
 
-	validProxies, pipelineErr := services.RunPipeline(t.Context(), services.PipelineParams{
-		Fetchers: []services.SourceFetcher{
+	validProxies, pipelineErr := usecase.RunPipeline(t.Context(), usecase.PipelineParams{
+		Fetchers: []usecase.SourceFetcher{
 			{Source: common.SourceProxyMania, Fetcher: fetcherMock},
 		},
+		Checker:  checkerMock,
 		Verifier: verifierMock,
 		Config:   cfg,
-	}, services.PipelineCallbacks{
-		OnFetched: func(fetchStats services.FetchStats) { fetchedTotal = fetchStats.Total },
+	}, usecase.PipelineCallbacks{
+		OnFetched: func(fetchStats usecase.FetchStats) { fetchedTotal = fetchStats.Total },
 		OnProgress: func(current, _ int) {
 			progressMutex.Lock()
 			defer progressMutex.Unlock()
@@ -212,7 +324,8 @@ func TestRunPipeline_SuccessfulPipeline(t *testing.T) {
 	assert.Equal(t, 2, fetchedTotal, "OnFetched callback must receive total items count")
 	assert.Len(t, progressCalls, 2, "OnProgress must be called for each item")
 
-	// CheckBatch sorts by ReqLatency, so 2.2.2.2 (10ms) must be first
+	// The checker returned the proxies sorted by latency: the use-case must
+	// not reorder the validated results.
 	assert.Equal(t, "2.2.2.2", validProxies[0].Host)
 	assert.Equal(t, "1.1.1.1", validProxies[1].Host)
 }
@@ -221,39 +334,48 @@ func TestRunPipeline_MultipleFetchersAggregatesResults(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	cfg := basePipelineConfig()
 
+	proxyManiaItems := []*fetcher.ProxyItem{
+		{Host: "1.1.1.1", Port: "8080", Type: common.ProxySOCKS5},
+	}
 	fetcherMockProxyMania := mocks.NewMockFetcher(ctrl)
 	fetcherMockProxyMania.EXPECT().
 		Fetch(gomock.Any(), expectedFetchSettings(cfg)).
-		Return([]*fetcher.ProxyItem{
-			{Host: "1.1.1.1", Port: "8080", Type: common.ProxySOCKS5},
-		}, nil)
+		Return(proxyManiaItems, nil)
 
+	theSpeedXItems := []*fetcher.ProxyItem{
+		{Host: "2.2.2.2", Port: "8080", Type: common.ProxySOCKS5},
+	}
 	fetcherMockTheSpeedX := mocks.NewMockFetcher(ctrl)
 	fetcherMockTheSpeedX.EXPECT().
 		Fetch(gomock.Any(), expectedFetchSettings(cfg)).
-		Return([]*fetcher.ProxyItem{
-			{Host: "2.2.2.2", Port: "8080", Type: common.ProxySOCKS5},
-		}, nil)
+		Return(theSpeedXItems, nil)
 
+	checkerMock := expectBatch(
+		ctrl,
+		append(append([]*fetcher.ProxyItem{}, proxyManiaItems...), theSpeedXItems...),
+		[]*services.ProxyItemFull{
+			fullItem(*proxyManiaItems[0]),
+			fullItem(*theSpeedXItems[0]),
+		},
+	)
 	verifierMock := mocks.NewMockProxyVerifier(ctrl)
 	verifierMock.EXPECT().
-		Verify(gomock.Any(), "1.1.1.1:8080", gomock.Any()).
-		Return(services.Result{ReqLatency: 10 * time.Millisecond, StatusCode: 200})
-	verifierMock.EXPECT().
-		Verify(gomock.Any(), "2.2.2.2:8080", gomock.Any()).
-		Return(services.Result{ReqLatency: 20 * time.Millisecond, StatusCode: 200})
+		Verify(gomock.Any(), gomock.Any(), gomock.Any()).
+		Return(services.Result{ReqLatency: 10 * time.Millisecond, StatusCode: 200}).
+		AnyTimes()
 
 	var fetchedTotal int
-	var fetchedStats services.FetchStats
-	validProxies, pipelineErr := services.RunPipeline(t.Context(), services.PipelineParams{
-		Fetchers: []services.SourceFetcher{
+	var fetchedStats usecase.FetchStats
+	validProxies, pipelineErr := usecase.RunPipeline(t.Context(), usecase.PipelineParams{
+		Fetchers: []usecase.SourceFetcher{
 			{Source: common.SourceProxyMania, Fetcher: fetcherMockProxyMania},
 			{Source: common.SourceTheSpeedX, Fetcher: fetcherMockTheSpeedX},
 		},
+		Checker:  checkerMock,
 		Verifier: verifierMock,
 		Config:   cfg,
-	}, services.PipelineCallbacks{
-		OnFetched: func(fetchStats services.FetchStats) {
+	}, usecase.PipelineCallbacks{
+		OnFetched: func(fetchStats usecase.FetchStats) {
 			fetchedStats = fetchStats
 			fetchedTotal = fetchStats.Total
 		},
@@ -296,13 +418,14 @@ func TestRunPipeline_StopsOnContextCancellation(t *testing.T) {
 
 	done := make(chan runPipelineResult, 1)
 	go func() {
-		validProxies, pipelineErr := services.RunPipeline(ctx, services.PipelineParams{
-			Fetchers: []services.SourceFetcher{
+		validProxies, pipelineErr := usecase.RunPipeline(ctx, usecase.PipelineParams{
+			Fetchers: []usecase.SourceFetcher{
 				{Source: common.SourceProxyMania, Fetcher: fetcherMock},
 			},
+			Checker:  mocks.NewMockProxyChecker(ctrl),
 			Verifier: mocks.NewMockProxyVerifier(ctrl),
 			Config:   cfg,
-		}, services.PipelineCallbacks{})
+		}, usecase.PipelineCallbacks{})
 		done <- runPipelineResult{validProxies: validProxies, pipelineErr: pipelineErr}
 	}()
 
@@ -320,6 +443,9 @@ func TestRunPipeline_UsesCachedListWithoutFetch(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	cfg := basePipelineConfig()
 
+	cachedItems := []*fetcher.ProxyItem{
+		{Host: "3.3.3.3", Port: "8080", Type: common.ProxySOCKS5},
+	}
 	// The fetcher must never be called when the list cache is fresh.
 	fetcherMock := mocks.NewMockFetcher(ctrl)
 	fetcherMock.EXPECT().Fetch(gomock.Any(), gomock.Any()).Times(0)
@@ -327,20 +453,19 @@ func TestRunPipeline_UsesCachedListWithoutFetch(t *testing.T) {
 	listCacheMock := mocks.NewMockListCache(ctrl)
 	listCacheMock.EXPECT().
 		Load(common.SourceProxyMania, common.ProxySOCKS5).
-		Return([]*fetcher.ProxyItem{
-			{Host: "3.3.3.3", Port: "8080", Type: common.ProxySOCKS5},
-		}, nil)
+		Return(cachedItems, nil)
 
-	verifierMock := expectVerify(ctrl, "3.3.3.3:8080", services.Result{})
+	checkerMock := expectBatchPassThrough(ctrl)
 
-	validProxies, pipelineErr := services.RunPipeline(t.Context(), services.PipelineParams{
-		Fetchers: []services.SourceFetcher{
+	validProxies, pipelineErr := usecase.RunPipeline(t.Context(), usecase.PipelineParams{
+		Fetchers: []usecase.SourceFetcher{
 			{Source: common.SourceProxyMania, Fetcher: fetcherMock},
 		},
-		Verifier:  verifierMock,
+		Checker:   checkerMock,
+		Verifier:  mocks.NewMockProxyVerifier(ctrl),
 		Config:    cfg,
 		ListCache: listCacheMock,
-	}, services.PipelineCallbacks{})
+	}, usecase.PipelineCallbacks{})
 
 	require.NoError(t, pipelineErr)
 	require.Len(t, validProxies, 1)
@@ -362,21 +487,22 @@ func TestRunPipeline_CacheMissFallsBackToFetchAndSaves(t *testing.T) {
 	listCacheMock := mocks.NewMockListCache(ctrl)
 	listCacheMock.EXPECT().
 		Load(common.SourceProxyMania, common.ProxySOCKS5).
-		Return(nil, services.ErrListCacheMiss)
+		Return(nil, usecase.ErrListCacheMiss)
 	listCacheMock.EXPECT().
 		Save(common.SourceProxyMania, common.ProxySOCKS5, fetchedItems).
 		Return(nil)
 
-	verifierMock := expectVerify(ctrl, "4.4.4.4:8080", services.Result{})
+	verifierMock := mocks.NewMockProxyVerifier(ctrl)
 
-	validProxies, pipelineErr := services.RunPipeline(t.Context(), services.PipelineParams{
-		Fetchers: []services.SourceFetcher{
+	validProxies, pipelineErr := usecase.RunPipeline(t.Context(), usecase.PipelineParams{
+		Fetchers: []usecase.SourceFetcher{
 			{Source: common.SourceProxyMania, Fetcher: fetcherMock},
 		},
+		Checker:   expectBatchPassThrough(ctrl),
 		Verifier:  verifierMock,
 		Config:    cfg,
 		ListCache: listCacheMock,
-	}, services.PipelineCallbacks{})
+	}, usecase.PipelineCallbacks{})
 
 	require.NoError(t, pipelineErr)
 	require.Len(t, validProxies, 1)
@@ -395,18 +521,19 @@ func TestRunPipeline_EmptyFetchResultIsNotCached(t *testing.T) {
 	listCacheMock := mocks.NewMockListCache(ctrl)
 	listCacheMock.EXPECT().
 		Load(common.SourceProxyMania, common.ProxySOCKS5).
-		Return(nil, services.ErrListCacheMiss)
+		Return(nil, usecase.ErrListCacheMiss)
 	// Saving an empty list would pin zero proxies for the whole cache TTL.
 	listCacheMock.EXPECT().Save(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 
-	validProxies, pipelineErr := services.RunPipeline(t.Context(), services.PipelineParams{
-		Fetchers: []services.SourceFetcher{
+	validProxies, pipelineErr := usecase.RunPipeline(t.Context(), usecase.PipelineParams{
+		Fetchers: []usecase.SourceFetcher{
 			{Source: common.SourceProxyMania, Fetcher: fetcherMock},
 		},
+		Checker:   expectBatchEmpty(ctrl),
 		Verifier:  mocks.NewMockProxyVerifier(ctrl),
 		Config:    cfg,
 		ListCache: listCacheMock,
-	}, services.PipelineCallbacks{})
+	}, usecase.PipelineCallbacks{})
 
 	require.NoError(t, pipelineErr)
 	assert.Empty(t, validProxies)
@@ -434,16 +561,17 @@ func TestRunPipeline_EmptyCachedListIsTreatedAsMiss(t *testing.T) {
 		Save(common.SourceProxyMania, common.ProxySOCKS5, fetchedItems).
 		Return(nil)
 
-	verifierMock := expectVerify(ctrl, "7.7.7.7:8080", services.Result{})
+	verifierMock := mocks.NewMockProxyVerifier(ctrl)
 
-	validProxies, pipelineErr := services.RunPipeline(t.Context(), services.PipelineParams{
-		Fetchers: []services.SourceFetcher{
+	validProxies, pipelineErr := usecase.RunPipeline(t.Context(), usecase.PipelineParams{
+		Fetchers: []usecase.SourceFetcher{
 			{Source: common.SourceProxyMania, Fetcher: fetcherMock},
 		},
+		Checker:   expectBatchPassThrough(ctrl),
 		Verifier:  verifierMock,
 		Config:    cfg,
 		ListCache: listCacheMock,
-	}, services.PipelineCallbacks{})
+	}, usecase.PipelineCallbacks{})
 
 	require.NoError(t, pipelineErr)
 	require.Len(t, validProxies, 1)
@@ -468,16 +596,17 @@ func TestRunPipeline_CacheReadErrorFallsBackToFetch(t *testing.T) {
 		Save(common.SourceProxyMania, common.ProxySOCKS5, gomock.Any()).
 		Return(nil)
 
-	verifierMock := expectVerify(ctrl, "5.5.5.5:8080", services.Result{})
+	verifierMock := mocks.NewMockProxyVerifier(ctrl)
 
-	validProxies, pipelineErr := services.RunPipeline(t.Context(), services.PipelineParams{
-		Fetchers: []services.SourceFetcher{
+	validProxies, pipelineErr := usecase.RunPipeline(t.Context(), usecase.PipelineParams{
+		Fetchers: []usecase.SourceFetcher{
 			{Source: common.SourceProxyMania, Fetcher: fetcherMock},
 		},
+		Checker:   expectBatchPassThrough(ctrl),
 		Verifier:  verifierMock,
 		Config:    cfg,
 		ListCache: listCacheMock,
-	}, services.PipelineCallbacks{})
+	}, usecase.PipelineCallbacks{})
 
 	require.NoError(t, pipelineErr)
 	require.Len(t, validProxies, 1)
@@ -498,16 +627,15 @@ func TestRunPipeline_FetchErrorWithFreshCacheKeepsScanAlive(t *testing.T) {
 			{Host: "6.6.6.6", Port: "8080", Type: common.ProxySOCKS5},
 		}, nil)
 
-	verifierMock := expectVerify(ctrl, "6.6.6.6:8080", services.Result{Error: errors.New("timeout")})
-
-	validProxies, pipelineErr := services.RunPipeline(t.Context(), services.PipelineParams{
-		Fetchers: []services.SourceFetcher{
+	validProxies, pipelineErr := usecase.RunPipeline(t.Context(), usecase.PipelineParams{
+		Fetchers: []usecase.SourceFetcher{
 			{Source: common.SourceProxyMania, Fetcher: fetcherMock},
 		},
-		Verifier:  verifierMock,
+		Checker:   expectBatchEmpty(ctrl),
+		Verifier:  mocks.NewMockProxyVerifier(ctrl),
 		Config:    cfg,
 		ListCache: listCacheMock,
-	}, services.PipelineCallbacks{})
+	}, usecase.PipelineCallbacks{})
 
 	require.NoError(t, pipelineErr)
 	assert.Empty(t, validProxies)

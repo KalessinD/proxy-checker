@@ -9,6 +9,7 @@ import (
 	"proxy-checker/internal/gui"
 	"proxy-checker/internal/services"
 	"proxy-checker/internal/sysproxy"
+	"proxy-checker/internal/usecase"
 
 	fyneapp "fyne.io/fyne/v2/app"
 )
@@ -20,7 +21,7 @@ func RunGUI(cfg *config.Config, logger common.LoggerInterface, version string) {
 		Cfg:             cfg,
 		Logger:          logger,
 		Version:         version,
-		PipelineRunner:  services.NewDefaultPipelineRunner(),
+		PipelineRunner:  usecase.NewDefaultPipelineRunner(services.NewProxyChecker()),
 		SysProxyManager: sysproxy.NewSystemProxyManager(),
 		Cache:           cache.NewFileStorage(logger),
 		ListCache:       cache.NewListStorage(logger),
