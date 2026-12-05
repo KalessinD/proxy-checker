@@ -3,7 +3,13 @@
 Format based on [Keep a Changelog](https://keepachangelog.com/), project adheres to [Semantic Versioning](https://semver.org/).
 History before 0.0.20 is migrated from the old `Changelog` file (kept as-is, grouped by changelog categories).
 
-## [0.0.21] - Unreleased
+## [0.0.22] - 2026-12-05
+
+### Added
+- Multiple sources: proxies sharing the same host and port are deduplicated in the pipeline fetch phase before validation, so an overlapping proxy is checked once and appears once in the results table. The first configured source that provided it stays in the Source column; per-source fetch counts remain raw, while the reported total counts unique proxies.
+- CI: the flaky `TestMonitorLifecycle_FullTickSwitchesActiveProxy` no longer fails on macOS. The test allows the health-check ticks that legitimately observe the newly applied proxy and stops the worker right after the failover, instead of relying on cleanup timing to beat the next tick.
+
+## [0.0.21] - 2026-12-05
 
 ### Added
 - Proxy monitoring with auto-failover: a background health-check worker probes the OS-level active proxy on a timer and, on failure, switches to the best candidate from the results table (top N=5 by TCP RTT, batch-checked in one pass) or only notifies, per the configured mode: `any` / `same_country` / `none` (config `monitor_mode`, default `any`). Country-less candidates can be excluded (`monitor_require_country`); a stale pool (expired results-cache TTL) is never used for switching. Settings live in the settings screen (`monitor_mode`, `monitor_interval_min` 1/2/5/10) and hot-reload into a running monitor. The failed row is marked with a red tint, its Apply button is disabled, and the event is reported in the log plus a desktop notification; the monitor is started/stopped by the "Monitor" checkbox in the main controls bar. The monitor reports its heartbeat in the GUI log once per interval ("Monitor is running 1.2.3.4:8080 (NL)"), so an idle worker is distinguishable from a stopped one; a tick with no proxy applied reports "Monitor is running, but no proxy is applied". The monitor switch is persisted as `monitor_enabled` (TOML) and auto-starts on launch when it was enabled in the previous session.
@@ -14,7 +20,6 @@ History before 0.0.20 is migrated from the old `Changelog` file (kept as-is, gro
 ### Fixed
 - Log panel: entries logged without a trailing newline (monitor heartbeat and status lines, fetch/apply error messages) no longer merge into one line; `appendLog` now terminates every entry itself and drops empty messages.
 - `ARCHITECTURE.md`: the Mermaid component diagram now renders on GitHub. Every node label is quoted and each node is declared exactly once outside the subgraphs, so GitHub's renderer no longer rejects the diagram.
-- Multiple sources: proxies sharing the same host and port are deduplicated in the pipeline fetch phase before validation, so an overlapping proxy is checked once and appears once in the results table. The first configured source that provided it stays in the Source column; per-source fetch counts remain raw, while the reported total counts unique proxies.
 
 ## [0.0.20] - 2026-10-29
 
