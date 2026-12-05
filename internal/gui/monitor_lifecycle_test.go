@@ -212,11 +212,20 @@ func TestMonitorLifecycle_FullTickSwitchesActiveProxy(t *testing.T) {
 	checker := newMockChecker(ctrl)
 	notifier := &recordingNotifier{}
 
-	// The active proxy fails the health check.
+	// The active proxy fails the health check. The worker keeps ticking until
+	// the test stops it, so more than one tick may observe the failing proxy
+	// before the switch lands.
 	checker.EXPECT().
 		CheckProxy(gomock.Any(), "9.9.9.9:1080", gomock.Any()).
 		Return(services.Result{Error: errors.New("connection refused")}).
-		Times(1)
+		AnyTimes()
+
+	// Once the winner is applied it becomes the active proxy. Any later tick
+	// must see it as healthy and must not trigger a second failover.
+	checker.EXPECT().
+		CheckProxy(gomock.Any(), "8.8.8.8:1080", gomock.Any()).
+		Return(services.Result{StatusCode: 200}).
+		AnyTimes()
 
 	// The batch check passes the only candidate.
 	checker.EXPECT().
@@ -268,6 +277,9 @@ func TestMonitorLifecycle_FullTickSwitchesActiveProxy(t *testing.T) {
 	waitUntilNotifier(t, notifier, func(n *recordingNotifier) bool {
 		return len(n.switched) > 0
 	})
+	// Stop the worker before it can start another tick. Stop is idempotent,
+	// so the cleanup registered above remains harmless.
+	app.stopProxyMonitor()
 
 	// The notifier signal's mutex edge makes this read race-free.
 	assert.Equal(t, "8.8.8.8", app.activeProxyHost, "the winner must become the active proxy")

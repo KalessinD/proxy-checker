@@ -13,6 +13,8 @@ History before 0.0.20 is migrated from the old `Changelog` file (kept as-is, gro
 
 ### Fixed
 - Log panel: entries logged without a trailing newline (monitor heartbeat and status lines, fetch/apply error messages) no longer merge into one line; `appendLog` now terminates every entry itself and drops empty messages.
+- `ARCHITECTURE.md`: the Mermaid component diagram now renders on GitHub. Every node label is quoted and each node is declared exactly once outside the subgraphs, so GitHub's renderer no longer rejects the diagram.
+- Multiple sources: proxies sharing the same host and port are deduplicated in the pipeline fetch phase before validation, so an overlapping proxy is checked once and appears once in the results table. The first configured source that provided it stays in the Source column; per-source fetch counts remain raw, while the reported total counts unique proxies.
 
 ## [0.0.20] - 2026-10-29
 
