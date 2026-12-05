@@ -14,7 +14,7 @@ import (
 )
 
 // startProxyMonitor launches the background health-check worker
-// (TODO item 1: "запуск и останов по кнопке"). Idempotent.
+// from the UI checkbox. Idempotent.
 func (g *AppGUI) startProxyMonitor() {
 	g.startProxyMonitorWith(services.NewProxyChecker(), newMonitorNotifierAdapter(g))
 }
@@ -155,10 +155,9 @@ func (g *AppGUI) updateMonitorPool() {
 }
 
 // monitorPoolSnapshot converts the result-table wrappers into domain items
-// for the monitor's candidate pool, sorted by the table's RTT metric (TCPms,
-// TODO item 1: "критерий выбора кандидата — по времени отклика"). Country-less
-// and previously failed proxies are excluded from switching. Must run on the
-// UI thread.
+// for the monitor's candidate pool, sorted by the table's RTT metric (TCPms),
+// so the fastest candidates come first. Country-less and previously failed
+// proxies are excluded from switching. Must run on the UI thread.
 func (g *AppGUI) monitorPoolSnapshot() []*services.ProxyItem {
 	items := make([]*services.ProxyItem, 0, len(g.proxyItems))
 	for _, wrapper := range g.proxyItems {
@@ -194,8 +193,8 @@ func (g *AppGUI) markProxyUnavailable(host, port string) {
 }
 
 // monitorPoolFresh reports whether every source represented in the table
-// still has an unexpired results cache (TODO item 1: "Протухший кэш (TTL
-// истёк) не используется как пул кандидатов"). Must run on the UI thread.
+// still has an unexpired results cache: a stale pool is not used for
+// switching. Must run on the UI thread.
 func (g *AppGUI) monitorPoolFresh() bool {
 	if len(g.proxyItems) == 0 {
 		return false

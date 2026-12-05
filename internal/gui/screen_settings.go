@@ -129,7 +129,7 @@ func (g *AppGUI) ShowSettingsScreen() {
 
 // createSourceCheckboxes builds "Select all" and individual source checkboxes.
 func (g *AppGUI) createSourceCheckboxes() (*widget.Check, []*widget.Check) {
-	availableSources := []common.Source{common.SourceProxyMania, common.SourceTheSpeedX, common.SourceProxifly}
+	availableSources := []common.Source{common.SourceProxyMania, common.SourceTheSpeedX, common.SourceProxifly, common.SourceMonosans}
 	checks := make([]*widget.Check, 0, len(availableSources))
 
 	var updating bool
@@ -383,14 +383,14 @@ func (g *AppGUI) createThemeSelector(themeLabels []string) *widget.Select {
 	return selectTheme
 }
 
-// Monitor auto-switch modes persisted in cfg.MonitorMode (TODO item 1).
+// Monitor auto-switch modes persisted in cfg.MonitorMode.
 const (
 	monitorModeAny         = "any"
 	monitorModeSameCountry = "same_country"
 	monitorModeNone        = "none"
 )
 
-// createMonitorSettingsBox builds the monitoring settings block (TODO item 1):
+// createMonitorSettingsBox builds the monitoring settings block:
 // the auto-switch mode selector, the "exclude proxies without country" flag
 // and the check interval selector. Returns the composed container together
 // with the interval selector: its selected value is read back in the save
@@ -410,8 +410,8 @@ func (g *AppGUI) createMonitorSettingsBox() (*fyne.Container, *widget.Select) {
 
 // createMonitorModeSelector builds the auto-switch mode selector and the
 // "exclude proxies without country" checkbox. The checkbox is greyed out
-// unless the "any available proxy" mode is selected (TODO item 1: the flag
-// only applies there). The initial selection comes from cfg.MonitorMode,
+// unless the "any available proxy" mode is selected, because the flag
+// only applies there. The initial selection comes from cfg.MonitorMode,
 // with unknown values falling back to the "any" mode.
 func (g *AppGUI) createMonitorModeSelector() (*widget.Select, *widget.Check) {
 	type modeOption struct {

@@ -21,7 +21,6 @@ type ProxyManiaFetcher struct {
 
 const (
 	ProxyManiaBaseURL = "https://proxymania.su/en/free-proxy?speed=100&type=SOCKS5"
-	DefaultUnknownRTT = 99999
 )
 
 func NewProxyManiaFetcher(logger common.LoggerInterface) *ProxyManiaFetcher {

@@ -17,6 +17,7 @@ func TestIsKnownSource(t *testing.T) {
 		{name: "Known source ProxyMania", source: common.SourceProxyMania, expected: true},
 		{name: "Known source TheSpeedX", source: common.SourceTheSpeedX, expected: true},
 		{name: "Known source Proxifly", source: common.SourceProxifly, expected: true},
+		{name: "Known source Monosans", source: common.SourceMonosans, expected: true},
 		{name: "Unknown source", source: common.Source("unknown"), expected: false},
 		{name: "Empty source", source: common.Source(""), expected: false},
 	}

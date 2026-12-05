@@ -25,7 +25,7 @@
   "cli.help_proxies_stat": "Режим получения списка прокси",
   "cli.help_proxy": "Адрес прокси-сервера для проверки (host:port)",
   "cli.help_rtt": "Максимальное время отклика (мс)",
-  "cli.help_source": "Список источников через запятую (proxymania, thespeedx, proxifly)",
+  "cli.help_source": "Список источников через запятую (proxymania, thespeedx, proxifly, monosans)",
   "cli.help_timeout": "Таймаут ожидания ответа",
   "cli.help_type": "Тип прокси (socks5, socks4, http, https, all)",
   "cli.help_workers": "Количество потоков для проверки",

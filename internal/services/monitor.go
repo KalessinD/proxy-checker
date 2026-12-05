@@ -8,15 +8,15 @@ import (
 )
 
 // DefaultMonitorInterval is the tick period used when no explicit interval
-// is set (TODO item 1: "проверка раз в минуту").
+// is set: the active proxy is checked once per minute.
 const DefaultMonitorInterval = time.Minute
 
 // TopCandidates caps how many best-latency candidates are batch-checked
-// before switching (TODO item 1: "берём N лучших из пула, ориентир 5").
+// before switching: the five best entries from the pool.
 const TopCandidates = 5
 
-// MonitorSwitchMode defines the behavior when the active proxy is down
-// (TODO item 1: "поведение при недоступности текущего прокси").
+// MonitorSwitchMode defines the behavior when the active proxy is down:
+// switch to any available proxy, stay in the same country, or only notify.
 type MonitorSwitchMode int
 
 const (
@@ -117,7 +117,7 @@ func (m *ProxyMonitor) SetMode(mode MonitorSwitchMode) {
 }
 
 // SetRequireCountry toggles skipping country-less candidates.
-// Only meaningful in MonitorSwitchAny mode (TODO item 1).
+// Only meaningful in MonitorSwitchAny mode.
 func (m *ProxyMonitor) SetRequireCountry(require bool) {
 	m.settingsMu.Lock()
 	defer m.settingsMu.Unlock()
@@ -125,7 +125,7 @@ func (m *ProxyMonitor) SetRequireCountry(require bool) {
 }
 
 // UpdatePool replaces the candidate pool. A stale snapshot (fresh=false)
-// must not be used for switching (TODO item 1), so the pool is cleared.
+// must not be used for switching, so the pool is cleared.
 // The slice is copied to detach from the caller's backing array.
 func (m *ProxyMonitor) UpdatePool(pool []*ProxyItem, fresh bool) {
 	m.settingsMu.Lock()
@@ -236,7 +236,7 @@ func (m *ProxyMonitor) tick(ctx context.Context) {
 	m.notifier.ProxyDown(active)
 
 	if mode == MonitorSwitchNone {
-		return // notify only (TODO item 1, mode 3)
+		return // notify only, no automatic switch
 	}
 	m.switchFromPool(ctx, active, pool, mode)
 }

@@ -28,7 +28,7 @@ type Config struct {
 	Lang        string           `toml:"lang"`
 	GeoIPDBPath string           `toml:"geoip_db_path"`
 
-	// Monitor settings (TODO item 1). MonitorMode is one of "any",
+	// Monitor settings. MonitorMode is one of "any",
 	// "same_country", "none"; MonitorIntervalMin is the tick period in
 	// minutes. MonitorEnabled persists the monitor switch: the worker
 	// auto-starts on launch when it was enabled in the previous session.

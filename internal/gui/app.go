@@ -114,7 +114,7 @@ type (
 
 		cancelFunc context.CancelFunc
 
-		// Monitor lifecycle (TODO item 1): the background health-check worker
+		// Monitor lifecycle: the background health-check worker
 		// is started/stopped by a button; monitorMu guards start/stop and the
 		// monitor pointer itself. Pool snapshots follow the result table.
 		proxyMonitor  *services.ProxyMonitor
@@ -293,6 +293,18 @@ func (g *AppGUI) loadSystemProxyState() {
 }
 
 func (g *AppGUI) appendLog(level common.LogLevel, text string) {
+	// Empty messages produce neither a UI segment nor a log record.
+	if text == "" {
+		return
+	}
+
+	// The RichText panel concatenates inline segments into one paragraph, so a
+	// message without a trailing newline would glue to the next entry. Every
+	// log entry is therefore a full line regardless of what the caller passed.
+	if !strings.HasSuffix(text, "\n") {
+		text += "\n"
+	}
+
 	segmentStyle := widget.RichTextStyleInline
 	if level == common.LogLevelError {
 		segmentStyle.ColorName = theme.ColorNameError

@@ -26,7 +26,7 @@
   "cli.help_proxy": "Proxy server address to check (host:port)",
   "cli.help_proxy_list": "Proxy list file path",
   "cli.help_rtt": "Maximum response time (ms)",
-  "cli.help_source": "Comma-separated list of proxy sources (proxymania, thespeedx, proxifly)",
+  "cli.help_source": "Comma-separated list of proxy sources (proxymania, thespeedx, proxifly, monosans)",
   "cli.help_timeout": "Response timeout",
   "cli.help_type": "Proxy type (socks5, socks4, http, https, all)",
   "cli.help_workers": "Number of checking threads",

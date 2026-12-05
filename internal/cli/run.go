@@ -80,6 +80,7 @@ func handleListFetch(ctx context.Context, cfg *config.Config, logger common.Logg
 			Type:   cfg.Type,
 			MaxRTT: cfg.RTT,
 			Pages:  cfg.Pages,
+			Lang:   cfg.Lang,
 		}
 
 		items, err := fetcherInstance.Fetch(ctx, settings)

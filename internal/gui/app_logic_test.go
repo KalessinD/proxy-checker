@@ -15,6 +15,49 @@ import (
 	"go.uber.org/zap"
 )
 
+func TestAppendLog_EnsuresTrailingNewline(t *testing.T) {
+	testApp := test.NewApp()
+	defer testApp.Quit()
+
+	cfg := config.DefaultConfig()
+	logger := common.NewZapLogger(zap.NewNop().Sugar())
+	g := NewAppGUI(newTestDependencies(testApp, cfg, logger))
+	g.ShowMainScreen()
+
+	// A message without a newline must be terminated: the RichText panel
+	// concatenates inline segments, so an unterminated entry would glue to
+	// the next one (the monitor notifiers used to log like this).
+	g.logRichText.Segments = nil
+	g.appendLog(common.LogLevelWarn, "unterminated line")
+
+	require.Len(t, g.logRichText.Segments, 1)
+	segment := g.logRichText.Segments[0].(*widget.TextSegment)
+	assert.Equal(t, "unterminated line\n", segment.Text)
+
+	// A caller that already terminates the message must not get a second one.
+	g.logRichText.Segments = nil
+	g.appendLog(common.LogLevelInfo, "terminated\n")
+	segment = g.logRichText.Segments[0].(*widget.TextSegment)
+	assert.Equal(t, "terminated\n", segment.Text)
+
+	// An empty message must not append a blank segment.
+	g.logRichText.Segments = nil
+	g.appendLog(common.LogLevelInfo, "")
+	assert.Empty(t, g.logRichText.Segments)
+
+	// Two consecutive unterminated entries must stay on separate lines: this
+	// is the exact shape the monitor produced before the fix.
+	g.logRichText.Segments = nil
+	g.appendLog(common.LogLevelInfo, "first entry")
+	g.appendLog(common.LogLevelError, "second entry")
+
+	require.Len(t, g.logRichText.Segments, 2)
+	firstSegment := g.logRichText.Segments[0].(*widget.TextSegment)
+	secondSegment := g.logRichText.Segments[1].(*widget.TextSegment)
+	assert.Equal(t, "first entry\n", firstSegment.Text)
+	assert.Equal(t, "second entry\n", secondSegment.Text)
+}
+
 func TestMapToWrapper_Success(t *testing.T) {
 	testApp := test.NewApp()
 	defer testApp.Quit()
