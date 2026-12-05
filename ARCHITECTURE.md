@@ -3,47 +3,56 @@
 The application validates public proxy lists, shows the results in a table and can apply a working proxy to the OS settings. The diagram below shows the components and the direction of their dependencies. Dependencies point from the caller to the callee: the top layer knows the middle, the middle knows the ports, and adapters do not import the presentation layer. `common` and `config` are imported by almost every package, so only their main consumers are drawn.
 
 ```mermaid
-graph TD
-    Main[cmd/proxy-checker] --> Builder[app: composition root]
-    Main --> CLI[cli]
+flowchart TD
+    Main["cmd/proxy-checker"]
+    Builder["app - composition root"]
+    CLI["cli - flags, fetch and check output"]
+    GUI["gui - Fyne screens, results table, monitor controls"]
+    Usecase["usecase - RunPipeline orchestration"]
+    Services["services - checker, verifier, monitor"]
+    Fetcher["fetcher - proxymania, thespeedx, proxifly, monosans"]
+    Cache["cache - results and raw-list storage"]
+    Proxies["proxies - proxy dial clients"]
+    Sysproxy["sysproxy - OS proxy settings"]
+    Common["common - domain types, i18n, GeoIP, logger"]
+    Config["config - TOML settings"]
 
     subgraph Presentation
-        GUI[gui: Fyne screens, results table, monitor controls]
-        CLI[cli: flags, fetch and check output]
+        GUI
+        CLI
     end
 
     subgraph Core
-        Usecase[usecase: RunPipeline orchestration]
-        Services[services: checker, verifier, monitor]
+        Usecase
+        Services
     end
 
     subgraph Adapters
-        Fetcher[fetcher: proxymania, thespeedx, proxifly, monosans]
-        Cache[cache: results and raw-list storage]
-        Proxies[proxies: proxy dial clients]
-        Sysproxy[sysproxy: OS proxy settings]
+        Fetcher
+        Cache
+        Proxies
+        Sysproxy
     end
 
-    Common[common: domain types, i18n, GeoIP, logger]
-    Config[config: TOML settings]
-
+    Main --> Builder
+    Main --> CLI
     Builder --> GUI
     Builder --> Usecase
     Builder --> Sysproxy
     GUI --> Usecase
     GUI --> Cache
     GUI --> Services
+    GUI --> Common
     CLI --> Usecase
     CLI --> Cache
+    CLI --> Common
     Usecase --> Services
     Usecase --> Fetcher
     Usecase --> Cache
     Services --> Proxies
+    Services --> Common
     Fetcher --> Common
     Cache --> Common
-    GUI --> Common
-    CLI --> Common
-    Services --> Common
     Config --> Common
 ```
 
@@ -53,7 +62,7 @@ graph TD
 2. **app:** The composition root for the GUI session. It wires the config, logger, pipeline runner, system proxy manager and cache storage into `gui.AppGUI` and shows the main window. The CLI session assembles its own dependencies in `cli.Run`.
 3. **gui:** Fyne screens and widgets. It starts scans by calling the pipeline runner, maps the returned domain models into table rows, applies a selected proxy to the OS, runs the monitor switch from the controls bar, and renders the log panel. All widget mutations from background goroutines go through `fyne.Do`/`fyne.DoAndWait`. GUI code contains no worker pools; scans go through the pipeline, while the single-proxy screen calls the checker directly.
 4. **cli:** Flag parsing and console output. Check mode runs the full pipeline through the usecase layer; fetch-only mode calls the fetchers directly to print raw per-source counts.
-5. **usecase:** The pipeline use-case. `RunPipeline` fetches raw proxies from the configured sources (through the cache for raw lists), feeds them to the checker in batches, reports progress through callbacks and returns `[]*services.ProxyItemFull` sorted by latency. `PipelineRunner` is the port consumed by the GUI and CLI and implemented inside this package by the default runner; `ProxySource` and `ListCache` are satisfied by adapters. The checker is injected by the composition root.
+5. **usecase:** The pipeline use-case. `RunPipeline` fetches raw proxies from the configured sources (through the cache for raw lists), deduplicates them by host and port so each proxy is checked once, feeds them to the checker in batches, reports progress through callbacks and returns `[]*services.ProxyItemFull` sorted by latency. The first source in configuration order that supplied a proxy stays in its `Source` field; per-source fetch statistics stay raw while the total counts unique proxies. `PipelineRunner` is the port consumed by the GUI and CLI and implemented inside this package by the default runner; `ProxySource` and `ListCache` are satisfied by adapters. The checker is injected by the composition root.
 6. **services:** The network layer. `ProxyChecker` validates one batch of raw items and produces `CheckResult` timings (TCP, HTTP, status code, protocol support); `ProxyVerifier` performs the per-proxy verification pass; the monitor probes the OS-level active proxy on a timer and switches to a batch-checked candidate on failure. This is the only package allowed to own goroutine pools, `WaitGroup`s and job channels.
 7. **fetcher:** Source adapters. Each provider fetches and parses raw `ProxyItem`s (host, port, type, country, RTT) from its origin: proxymania (HTML pages with pagination), thespeedx and proxifly (plain text lists on GitHub), monosans (hourly re-checked JSON with ready-made country and timeout). Fetchers never validate proxies and never check network availability themselves.
 8. **cache:** Persistence adapters. Two stores: validated results (keyed by source and type, with TTL) and raw fetched lists (to re-show the last scan without re-fetching). The stores satisfy ports owned by their consumers (`usecase.ListCache`, the GUI results storage interface) and log their own write failures instead of breaking a scan.

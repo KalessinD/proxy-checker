@@ -394,6 +394,100 @@ func TestRunPipeline_MultipleFetchersAggregatesResults(t *testing.T) {
 	assert.Equal(t, 1, fetchedStats.PerSource[1].Count)
 }
 
+func TestRunPipeline_DeduplicatesProxiesAcrossSources(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	cfg := basePipelineConfig()
+
+	proxyManiaItems := []*fetcher.ProxyItem{
+		{Host: "1.1.1.1", Port: "8080", Type: common.ProxySOCKS5},
+		{Host: "2.2.2.2", Port: "8080", Type: common.ProxySOCKS5},
+	}
+	fetcherMockProxyMania := mocks.NewMockFetcher(ctrl)
+	fetcherMockProxyMania.EXPECT().
+		Fetch(gomock.Any(), expectedFetchSettings(cfg)).
+		Return(proxyManiaItems, nil)
+
+	// The first entry repeats a proxy already provided by proxymania. The
+	// duplicate must be dropped before the checker sees the batch.
+	theSpeedXItems := []*fetcher.ProxyItem{
+		{Host: "1.1.1.1", Port: "8080", Type: common.ProxySOCKS5},
+		{Host: "3.3.3.3", Port: "1080", Type: common.ProxySOCKS5},
+	}
+	fetcherMockTheSpeedX := mocks.NewMockFetcher(ctrl)
+	fetcherMockTheSpeedX.EXPECT().
+		Fetch(gomock.Any(), expectedFetchSettings(cfg)).
+		Return(theSpeedXItems, nil)
+
+	checkerMock := expectBatchPassThrough(ctrl)
+
+	var fetchedStats usecase.FetchStats
+	validProxies, pipelineErr := usecase.RunPipeline(t.Context(), usecase.PipelineParams{
+		Fetchers: []usecase.SourceFetcher{
+			{Source: common.SourceProxyMania, Fetcher: fetcherMockProxyMania},
+			{Source: common.SourceTheSpeedX, Fetcher: fetcherMockTheSpeedX},
+		},
+		Checker:  checkerMock,
+		Verifier: mocks.NewMockProxyVerifier(ctrl),
+		Config:   cfg,
+	}, usecase.PipelineCallbacks{
+		OnFetched: func(fetchStats usecase.FetchStats) { fetchedStats = fetchStats },
+	})
+
+	require.NoError(t, pipelineErr)
+	require.Len(t, validProxies, 3, "The duplicate host:port must be checked only once")
+	assert.Equal(t, "1.1.1.1", validProxies[0].Host)
+	assert.Equal(t, common.SourceProxyMania, validProxies[0].Source, "The first source must remain the displayed source")
+	assert.Equal(t, "2.2.2.2", validProxies[1].Host)
+	assert.Equal(t, "3.3.3.3", validProxies[2].Host)
+
+	assert.Equal(t, 3, fetchedStats.Total, "Total must count unique proxies, not raw fetches")
+	require.Len(t, fetchedStats.PerSource, 2)
+	assert.Equal(t, 2, fetchedStats.PerSource[0].Count, "Per-source counts stay raw")
+	assert.Equal(t, 2, fetchedStats.PerSource[1].Count, "Per-source counts stay raw")
+}
+
+func TestRunPipeline_DeduplicatesCachedItemsAcrossSources(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	cfg := basePipelineConfig()
+
+	// Both caches return the same address from different source buckets, and
+	// neither fetcher may be called while the cached lists are fresh.
+	proxyManiaCached := []*fetcher.ProxyItem{
+		{Host: "5.5.5.5", Port: "8080", Type: common.ProxySOCKS5},
+	}
+	theSpeedXCached := []*fetcher.ProxyItem{
+		{Host: "5.5.5.5", Port: "8080", Type: common.ProxySOCKS5},
+	}
+	fetcherMockProxyMania := mocks.NewMockFetcher(ctrl)
+	fetcherMockProxyMania.EXPECT().Fetch(gomock.Any(), gomock.Any()).Times(0)
+	fetcherMockTheSpeedX := mocks.NewMockFetcher(ctrl)
+	fetcherMockTheSpeedX.EXPECT().Fetch(gomock.Any(), gomock.Any()).Times(0)
+
+	listCacheMock := mocks.NewMockListCache(ctrl)
+	listCacheMock.EXPECT().
+		Load(common.SourceProxyMania, common.ProxySOCKS5).
+		Return(proxyManiaCached, nil)
+	listCacheMock.EXPECT().
+		Load(common.SourceTheSpeedX, common.ProxySOCKS5).
+		Return(theSpeedXCached, nil)
+
+	checkerMock := expectBatchPassThrough(ctrl)
+	validProxies, pipelineErr := usecase.RunPipeline(t.Context(), usecase.PipelineParams{
+		Fetchers: []usecase.SourceFetcher{
+			{Source: common.SourceProxyMania, Fetcher: fetcherMockProxyMania},
+			{Source: common.SourceTheSpeedX, Fetcher: fetcherMockTheSpeedX},
+		},
+		Checker:   checkerMock,
+		Verifier:  mocks.NewMockProxyVerifier(ctrl),
+		Config:    cfg,
+		ListCache: listCacheMock,
+	}, usecase.PipelineCallbacks{})
+
+	require.NoError(t, pipelineErr)
+	require.Len(t, validProxies, 1, "Cached duplicates must be collapsed before validation")
+	assert.Equal(t, common.SourceProxyMania, validProxies[0].Source)
+}
+
 // runPipelineResult carries both RunPipeline outputs into the test goroutine.
 type runPipelineResult struct {
 	validProxies []*services.ProxyItemFull

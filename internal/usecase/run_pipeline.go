@@ -175,7 +175,8 @@ func RunPipeline(ctx context.Context, params PipelineParams, cb PipelineCallback
 
 // fetchAllSources runs the fetch phase over every configured source: each
 // source goes through the list cache with a regular fetch as the fallback.
-// Returns the per-source statistics together with the concatenated raw items.
+// Per-source statistics report raw counts; Total reports the number of unique
+// proxies handed to the checker after deduplication by host and port.
 func fetchAllSources(
 	ctx context.Context,
 	params PipelineParams,
@@ -196,8 +197,26 @@ func fetchAllSources(
 		fetchStats.PerSource = append(fetchStats.PerSource, SourceFetchStat{Source: sourceFetcher.Source, Count: len(items)})
 		allProxies = append(allProxies, items...)
 	}
+	allProxies = dedupProxyItems(allProxies)
 	fetchStats.Total = len(allProxies)
 	return fetchStats, allProxies, nil
+}
+
+// dedupProxyItems drops items that share a host and port, keeping the first
+// occurrence in source order. The first source that provided a proxy therefore
+// stays in its Source field and is what the results table displays.
+func dedupProxyItems(items []*fetcher.ProxyItem) []*fetcher.ProxyItem {
+	seen := make(map[string]struct{}, len(items))
+	unique := make([]*fetcher.ProxyItem, 0, len(items))
+	for _, item := range items {
+		key := item.Host + ":" + item.Port
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = struct{}{}
+		unique = append(unique, item)
+	}
+	return unique
 }
 
 // loadCachedOrFetch returns raw proxy items from the list cache when it is fresh,
